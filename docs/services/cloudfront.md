@@ -829,6 +829,11 @@ and described through the CloudFront control plane, and its keys are managed thr
 | `floci.services.cloudfront.domain-suffix` | `FLOCI_SERVICES_CLOUDFRONT_DOMAIN_SUFFIX` | unset | Domain suffix for generated distribution domain names. Unset, it follows the request's partition: `cloudfront.net`, or `cloudfront.cn` in China. A configured suffix applies in every partition |
 | `floci.services.cloudfront.allowed-private-origin-hosts` | `FLOCI_SERVICES_CLOUDFRONT_ALLOWED_PRIVATE_ORIGIN_HOSTS` | `[]` | Exact custom-origin hosts permitted to resolve to private/non-routable addresses (comma-separated in the environment variable) |
 
+A custom origin served by one of Floci's internet-facing load balancers needs no entry there: its DNS name, or a
+name that Floci's public Route 53 zones alias to it, resolves to Floci, where the load balancer's listeners are
+bound, as CloudFront would reach the load balancer over public DNS. Floci's CA, which issues ACM's
+certificates, is trusted for an HTTPS origin, as CloudFront trusts the public CAs.
+
 ## CLI Examples
 
 For an executable OAC example with direct-S3 and unrelated-distribution negative

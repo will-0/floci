@@ -56,6 +56,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -124,7 +125,20 @@ final class CloudFrontOriginHttpClient implements AutoCloseable {
             Collection<String> allowedPrivateOriginHosts,
             SSLContext sslContext,
             LongSupplier nanoClock) {
-        this(validatingResolver(delegate, allowedPrivateOriginHosts), sslContext, nanoClock);
+        this(validatingResolver(delegate, allowedHosts(allowedPrivateOriginHosts)), sslContext, nanoClock);
+    }
+
+    /**
+     * Resolves through {@code delegate}, allowing a private address for the hosts {@code allowedPrivateOriginHost}
+     * names, and trusts {@code sslContext}, or the JVM's roots when it is null.
+     */
+    CloudFrontOriginHttpClient(DnsResolver delegate, Predicate<String> allowedPrivateOriginHost, SSLContext sslContext) {
+        this(validatingResolver(delegate, allowedPrivateOriginHost), sslContext, System::nanoTime);
+    }
+
+    static Predicate<String> allowedHosts(Collection<String> hosts) {
+        return hosts.stream().map(CloudFrontServingController::normalizeHost)
+                .collect(Collectors.toUnmodifiableSet())::contains;
     }
 
     private CloudFrontOriginHttpClient(
@@ -707,12 +721,10 @@ final class CloudFrontOriginHttpClient implements AutoCloseable {
         }
     }
 
-    private static DnsResolver validatingResolver(DnsResolver delegate, Collection<String> allowedPrivateOriginHosts) {
-        Set<String> allowedHosts = allowedPrivateOriginHosts.stream().map(CloudFrontServingController::normalizeHost)
-                .collect(Collectors.toUnmodifiableSet());
+    private static DnsResolver validatingResolver(DnsResolver delegate, Predicate<String> allowedHost) {
         return new ValidatingDnsResolver(delegate, (host, addresses) -> {
             String normalizedHost = CloudFrontServingController.normalizeHost(host);
-            if (!allowedHosts.contains(normalizedHost)) {
+            if (!allowedHost.test(normalizedHost)) {
                 for (InetAddress address : addresses) {
                     if (SsrfProtection.isBlockedAddress(address)) {
                         throw new BlockedOriginHostException(normalizedHost);

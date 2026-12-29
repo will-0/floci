@@ -1,5 +1,6 @@
 package io.floci.aws.services.cloudfront;
 
+import io.floci.aws.config.ContainerCaBundle;
 import io.floci.aws.config.EmulatorConfig;
 import io.floci.aws.config.TlsProxyServer;
 import io.floci.aws.core.common.AwsException;
@@ -71,6 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Serves viewer requests routed to a CloudFront distribution (via {@link CloudFrontDistributionFilter})
@@ -156,7 +158,8 @@ public class CloudFrontServingController {
                                        ApiGatewayExecuteApiHostFilter executeApiHostFilter,
                                        EmulatorConfig emulatorConfig, CurrentVertxRequest currentVertxRequest,
                                        HttpServer httpServer, TlsProxyServer tlsProxyServer,
-                                       S3PresignRelay presignRelay, IamEnforcementFilter iamEnforcementFilter) {
+                                       S3PresignRelay presignRelay, IamEnforcementFilter iamEnforcementFilter,
+                                       CloudFrontLoadBalancerOrigins loadBalancerOrigins) {
         this.service = service;
         this.presignRelay = presignRelay;
         this.iamEnforcementFilter = iamEnforcementFilter;
@@ -171,8 +174,13 @@ public class CloudFrontServingController {
         this.currentVertxRequest = currentVertxRequest;
         this.httpServer = httpServer;
         this.tlsProxyServer = tlsProxyServer;
-        this.httpClient = new CloudFrontOriginHttpClient(
+        Predicate<String> allowedPrivateHost = CloudFrontOriginHttpClient.allowedHosts(
                 emulatorConfig.services().cloudfront().allowedPrivateOriginHosts().orElse(List.of()));
+        // Floci's CA stands for the public CAs CloudFront trusts: it issues the certificates of ACM and of
+        // Floci's own endpoints, which an origin such as a load balancer presents.
+        this.httpClient = new CloudFrontOriginHttpClient(loadBalancerOrigins,
+                allowedPrivateHost.or(loadBalancerOrigins::servesHost),
+                ContainerCaBundle.sslContext(emulatorConfig).orElse(null));
     }
 
     @PreDestroy

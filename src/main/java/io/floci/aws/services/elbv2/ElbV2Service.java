@@ -127,7 +127,7 @@ public class ElbV2Service implements ResourceProvider, ServerCertificateReferenc
     }
 
     /** DNS selects the resource owner independently of a management request's account. */
-    List<LoadBalancer> findByDnsName(String name) {
+    public List<LoadBalancer> findByDnsName(String name) {
         if (name == null || name.isBlank()) {
             return List.of();
         }
