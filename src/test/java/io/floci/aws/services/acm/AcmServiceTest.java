@@ -510,6 +510,31 @@ class AcmServiceTest {
     }
 
     @Test
+    void certificatesIssuedUnderAPreviousCaAreReSignedUnderTheCurrentOneAndImportsAreKept() {
+        RegionResolver regionResolver = mock(RegionResolver.class);
+        when(regionResolver.getAccountId()).thenReturn("000000000000");
+        InMemoryStorage<String, Certificate> store = new InMemoryStorage<>();
+        AcmService before = new AcmService(store, generator, ca, regionResolver, 0);
+        Certificate issued = before.requestCertificate("app.example.test", List.of("www.app.example.test"),
+                ValidationMethod.DNS, null, null, null, null, null, REGION);
+        Certificate imported = before.importCertificate(issued.getCertificateBody(), issued.getPrivateKey(),
+                issued.getCertificateChain(), null, null, REGION);
+        String importedBody = imported.getCertificateBody();
+        List<String> sans = List.copyOf(issued.getSubjectAlternativeNames());
+        FlociCertificateAuthority newCa = FlociCertificateAuthority.loadOrCreate(tempDir.resolve("new-ca"));
+        AcmService after = new AcmService(store, generator, newCa, regionResolver, 0);
+
+        assertEquals(1, after.reissueUnderCurrentCa());
+        assertEquals(0, after.reissueUnderCurrentCa(), "a certificate under the current CA is left alone");
+
+        Certificate reSigned = after.getCertificate(issued.getArn(), REGION);
+        assertTrue(newCa.isIssuedByUs(Pem.parseCertificate(reSigned.getCertificateBody())));
+        assertEquals(newCa.caPem(), reSigned.getCertificateChain());
+        assertEquals(sans, reSigned.getSubjectAlternativeNames());
+        assertEquals(importedBody, after.getCertificate(imported.getArn(), REGION).getCertificateBody());
+    }
+
+    @Test
     void anImportKeepsTheUploadedChainAndAnImportWithoutOneHasNone() {
         FlociCertificateAuthority otherCa = FlociCertificateAuthority.loadOrCreate(tempDir.resolve("other-ca"));
         CertificateGenerator.GeneratedCertificate leaf = otherCa.issueServerCertificate(

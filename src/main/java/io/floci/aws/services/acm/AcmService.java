@@ -735,6 +735,33 @@ public class AcmService implements ResourceProvider, StoredResourceArns {
     }
 
     /** The validity, identity and key material of a leaf issued by the local CA. */
+    /**
+     * Re-signs each certificate Floci issued under a CA it no longer holds, as ACM renews the
+     * certificates it manages. Floci's TLS directory holds the CA, so restoring state under a new
+     * one would leave load balancers serving chains that nothing trusts. Imports keep their own.
+     *
+     * @return how many certificates were re-signed
+     */
+    public synchronized int reissueUnderCurrentCa() {
+        int reissued = 0;
+        for (AccountAwareStorageBackend.AccountEntry<Certificate> entry
+                : AccountAwareStorageBackend.entriesInEveryAccount(store, regionResolver.getAccountId(), key -> true)) {
+            Certificate cert = entry.value();
+            if (cert.getType() == CertificateType.IMPORTED || cert.getCertificateBody() == null
+                    || certificateAuthority.isIssuedByUs(Pem.parseCertificate(cert.getCertificateBody()))) {
+                continue;
+            }
+            KeyAlgorithm alg = cert.getKeyAlgorithm() != null ? cert.getKeyAlgorithm() : KeyAlgorithm.RSA_2048;
+            List<String> sans = cert.getSubjectAlternativeNames() == null ? List.of()
+                    : cert.getSubjectAlternativeNames().stream().filter(san -> !san.equals(cert.getDomainName())).toList();
+            applyIssuedMaterial(cert, alg,
+                    certificateAuthority.issueServerCertificate(cert.getDomainName(), sans, alg.toCore(), null));
+            AccountAwareStorageBackend.putInAccount(store, entry.accountId(), entry.key(), cert);
+            reissued++;
+        }
+        return reissued;
+    }
+
     private void applyIssuedMaterial(Certificate cert, KeyAlgorithm alg,
                                      CertificateGenerator.GeneratedCertificate generated) {
         cert.setNotBefore(generated.notBefore());

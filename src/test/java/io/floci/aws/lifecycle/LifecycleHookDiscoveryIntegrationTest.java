@@ -51,6 +51,7 @@ class LifecycleHookDiscoveryIntegrationTest {
     @Test
     void discoversEveryStartupHook() {
         assertEquals(sorted(List.of(
+                "ACM certificates under the current CA",
                 "AppSync schemas",
                 "Amazon MQ runtime",
                 "CloudWatch metric key index",
