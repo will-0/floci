@@ -42,13 +42,17 @@ public final class LambdaRuntimeEnv {
      * complete triad, and only without an execution role session, which is then the authoritative
      * credential source.
      */
+    static final String RUNTIME_CA_BUNDLE = "/var/runtime/ca-cert.pem";
+
     public static void addFunctionEnvironment(List<String> env, LambdaFunction fn,
                                               boolean hasExecutionRoleCredentials) {
         if (fn.getEnvironment() != null) {
             boolean functionCredentialsApply = !hasExecutionRoleCredentials
                     && ContainerLauncher.definesFullCredentialTriad(fn.getEnvironment());
             fn.getEnvironment().forEach((key, value) -> {
-                if (!ContainerLauncher.isAwsCredentialVariable(key) || functionCredentialsApply) {
+                // The runtime's own bundle, which on AWS trusts RDS; here Floci's bundle takes its place.
+                boolean runtimeBundle = key.equals("NODE_EXTRA_CA_CERTS") && value.equals(RUNTIME_CA_BUNDLE);
+                if (!runtimeBundle && (!ContainerLauncher.isAwsCredentialVariable(key) || functionCredentialsApply)) {
                     env.add(key + "=" + value);
                 }
             });
