@@ -1271,8 +1271,11 @@ class CognitoLambdaTriggersTest {
         }
         assertEquals("ok", claims.get("from_v2_config"),
                 "V2 config object form (PreTokenGenerationConfig.LambdaArn) should resolve trigger ARN");
+        ArgumentCaptor<byte[]> payload = ArgumentCaptor.forClass(byte[].class);
         verify(lambdaService, atLeastOnce())
-                .invoke(anyString(), eq("arn:aws:lambda:::pre-token-v2"), any(byte[].class), any());
+                .invoke(anyString(), eq("arn:aws:lambda:::pre-token-v2"), payload.capture(), any());
+        assertEquals("2", MAPPER.readTree(payload.getValue()).path("version").asString(),
+                "a V2_0 trigger receives version 2 events");
     }
 
     @Test
