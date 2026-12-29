@@ -263,6 +263,8 @@ class ElbV2ReservedPortTest {
             ServerNameTarget expected = new ServerNameTarget(50443, fixture.listener.getListenerArn());
             assertEquals(expected, route.resolve(443, "lb-1.elb.example.test", false));
             assertNull(route.resolve(443, "api.example.test", false));
+            assertEquals(expected, route.resolve(443, "www.example.test", false),
+                    "a name the listener's certificate gives exactly claims the connection inside Floci's suffixes");
             assertEquals(expected, route.resolve(443, "www.example.test", true));
             assertEquals(expected, route.resolve(443, "api.example.test", true));
             assertNull(route.resolve(443, "s3.amazonaws.com", true),

@@ -117,6 +117,7 @@ public class ElbV2DataPlane implements Resettable {
             "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers", "proxy-authorization", "proxy-authenticate"
     );
     private static final String PRESERVE_HOST_HEADER_ATTRIBUTE = "routing.http.preserve_host_header.enabled";
+    private static final String MULTI_VALUE_HEADERS_ATTRIBUTE = "lambda.multi_value_headers.enabled";
     /*
      * ALB HTTP header quotas: 64 KB for the request header block, 16 KB for the request line and
      * 32 KB for the response header block. Vert.x defaults to 8 KB and 4 KB, so a browser carrying
@@ -847,8 +848,9 @@ public class ElbV2DataPlane implements Resettable {
     /**
      * The loopback port and identity of the HTTPS listener behind the TLS proxy that claims {@code serverName}
      * on {@code port}, by the same selection as a Host header but without the sole-listener
-     * fallback. Inside Floci's endpoint suffixes, only a load balancer's generated DNS name
-     * can claim the connection.
+     * fallback. Inside Floci's endpoint suffixes, only a load balancer's generated DNS name, or a name
+     * one listener's certificate gives exactly, can claim the connection: no Floci endpoint carries
+     * such a certificate, and a wildcard one would take Floci's own names.
      */
     private ServerNameTarget serverNameTarget(int port, String serverName, boolean allowAliases) {
         PortState state = portStates.get(port);
@@ -859,6 +861,12 @@ public class ElbV2DataPlane implements Resettable {
         RoutingView routing = state.routing;
         if (!allowAliases) {
             String arn = routing.hosts().get(serverName);
+            if (arn == null) {
+                List<RoutedListener> named = routing.listeners().values().stream()
+                        .filter(listener -> listener.certificateHosts().contains(serverName))
+                        .toList();
+                arn = named.size() == 1 ? named.getFirst().arn() : null;
+            }
             return arn == null ? null : new ServerNameTarget(backend, arn);
         }
         RoutedListener listener = resolveListener(routing, serverName, false);
@@ -1569,8 +1577,9 @@ public class ElbV2DataPlane implements Resettable {
                 req.response().setStatusCode(503).end("No Lambda targets registered");
                 return;
             }
-            String functionArn = targets.get(0).getId();
-            invokeLambdaTarget(req, functionArn, region, forwarded, hostHeader, accessLog);
+            AlbLambdaTarget target = new AlbLambdaTarget(tgArn, targets.get(0).getId(),
+                    Boolean.parseBoolean(tg.getAttributes().get(MULTI_VALUE_HEADERS_ATTRIBUTE)));
+            invokeLambdaTarget(req, target, region, forwarded, hostHeader, accessLog);
             return;
         }
 
@@ -1665,10 +1674,13 @@ public class ElbV2DataPlane implements Resettable {
         return candidates.get(index);
     }
 
-    private void invokeLambdaTarget(HttpServerRequest req, String functionArn, String region,
+    /** A Lambda target group's function, and whether it exchanges every value of a repeated header or the last. */
+    record AlbLambdaTarget(String targetGroupArn, String functionArn, boolean multiValueHeaders) {}
+
+    private void invokeLambdaTarget(HttpServerRequest req, AlbLambdaTarget target, String region,
                                     ElbV2ForwardedHeaders forwarded, String hostHeader, ElbV2AccessLogEntry accessLog) {
         if (req.isEnded()) {
-            invokeLambdaWithBody(req, functionArn, region, forwarded, hostHeader, Buffer.buffer(), accessLog);
+            invokeLambdaWithBody(req, target, region, forwarded, hostHeader, Buffer.buffer(), accessLog);
             return;
         }
         ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -1694,15 +1706,16 @@ public class ElbV2DataPlane implements Resettable {
             if (rejected.get()) {
                 return;
             }
-            invokeLambdaWithBody(req, functionArn, region, forwarded, hostHeader, Buffer.buffer(body.toByteArray()),
+            invokeLambdaWithBody(req, target, region, forwarded, hostHeader, Buffer.buffer(body.toByteArray()),
                     accessLog);
         });
     }
 
-    private void invokeLambdaWithBody(HttpServerRequest req, String functionArn, String region,
+    private void invokeLambdaWithBody(HttpServerRequest req, AlbLambdaTarget target, String region,
                                       ElbV2ForwardedHeaders forwarded, String hostHeader, Buffer body,
                                       ElbV2AccessLogEntry accessLog) {
-        Map<String, Object> event = buildAlbEvent(req, forwarded, hostHeader, body);
+        String functionArn = target.functionArn();
+        Map<String, Object> event = buildAlbEvent(req, target, forwarded, hostHeader, body);
         accessLog.dispatched(false);
         // Lambda invocation is synchronous and may take seconds while a cold container
         // boots and polls the Runtime API. The Runtime API itself runs on Vert.x event
@@ -1714,7 +1727,7 @@ public class ElbV2DataPlane implements Resettable {
             return lambdaService.invoke(region, functionArn, payload, InvocationType.RequestResponse);
         }, false).onSuccess(result -> {
             try {
-                writeLambdaResponse(req, result, accessLog);
+                writeLambdaResponse(req, result, target.multiValueHeaders(), accessLog);
             } catch (Exception e) {
                 LOG.errorf(e, "Error writing Lambda response for %s", functionArn);
                 accessLog.targetFailed("LambdaInvalidResponse");
@@ -1738,8 +1751,8 @@ public class ElbV2DataPlane implements Resettable {
         };
     }
 
-    private void writeLambdaResponse(HttpServerRequest req, InvokeResult result, ElbV2AccessLogEntry accessLog)
-            throws IOException {
+    private void writeLambdaResponse(HttpServerRequest req, InvokeResult result, boolean multiValue,
+                                     ElbV2AccessLogEntry accessLog) throws IOException {
         if (result.getFunctionError() != null) {
             accessLog.targetFailed("LambdaUnhandled");
             req.response().setStatusCode(502).end("Lambda function error: " + result.getFunctionError());
@@ -1784,19 +1797,17 @@ public class ElbV2DataPlane implements Resettable {
         accessLog.targetResponded(statusCode);
         req.response().setStatusCode(statusCode);
 
-        Object headers = lambdaResp.get("headers");
+        // As on AWS, a target group answers with the response's multiValueHeaders when it has multi-value
+        // headers on, and with its headers otherwise; the other map is ignored.
+        Object headers = lambdaResp.get(multiValue ? "multiValueHeaders" : "headers");
         if (headers instanceof Map<?, ?> headerMap) {
             for (Map.Entry<?, ?> entry : headerMap.entrySet()) {
-                req.response().putHeader(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
-            }
-        }
-
-        Object multiValueHeaders = lambdaResp.get("multiValueHeaders");
-        if (multiValueHeaders instanceof Map<?, ?> mvh) {
-            for (Map.Entry<?, ?> entry : mvh.entrySet()) {
-                if (entry.getValue() instanceof List<?> values) {
-                    for (Object v : values) {
-                        req.response().putHeader(String.valueOf(entry.getKey()), String.valueOf(v));
+                String name = String.valueOf(entry.getKey());
+                if (!multiValue) {
+                    req.response().putHeader(name, String.valueOf(entry.getValue()));
+                } else if (entry.getValue() instanceof List<?> values) {
+                    for (Object value : values) {
+                        req.response().headers().add(name, String.valueOf(value));
                     }
                 }
             }
@@ -1811,10 +1822,16 @@ public class ElbV2DataPlane implements Resettable {
         }
     }
 
-    Map<String, Object> buildAlbEvent(HttpServerRequest req, ElbV2ForwardedHeaders forwarded,
+    /**
+     * The event AWS sends a Lambda target: every value of a repeated header or query parameter, in
+     * {@code multiValueHeaders} and {@code multiValueQueryStringParameters}, when its target group has
+     * multi-value headers on, and otherwise the last value of each in {@code headers} and
+     * {@code queryStringParameters}.
+     */
+    Map<String, Object> buildAlbEvent(HttpServerRequest req, AlbLambdaTarget target, ElbV2ForwardedHeaders forwarded,
                                     String hostHeader, Buffer body) {
         Map<String, Object> event = new HashMap<>();
-        event.put("requestContext", Map.of("elb", Map.of("targetGroupArn", "")));
+        event.put("requestContext", Map.of("elb", Map.of("targetGroupArn", target.targetGroupArn())));
         event.put("httpMethod", req.method().name());
         event.put("path", req.path() != null ? req.path() : "/");
 
@@ -1826,12 +1843,10 @@ public class ElbV2DataPlane implements Resettable {
                 int eq = pair.indexOf('=');
                 String key = eq >= 0 ? pair.substring(0, eq) : pair;
                 String val = eq >= 0 ? pair.substring(eq + 1) : "";
-                queryParams.putIfAbsent(key, val);
+                queryParams.put(key, val);
                 multiValueQueryParams.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
             }
         }
-        event.put("queryStringParameters", queryParams.isEmpty() ? null : queryParams);
-        event.put("multiValueQueryStringParameters", multiValueQueryParams.isEmpty() ? null : multiValueQueryParams);
 
         Map<String, String> headers = new HashMap<>();
         Map<String, List<String>> multiValueHeaders = new HashMap<>();
@@ -1845,8 +1860,13 @@ public class ElbV2DataPlane implements Resettable {
             headers.put(key, entry.getValue());
             multiValueHeaders.computeIfAbsent(key, k -> new ArrayList<>()).add(entry.getValue());
         });
-        event.put("headers", headers);
-        event.put("multiValueHeaders", multiValueHeaders);
+        if (target.multiValueHeaders()) {
+            event.put("multiValueHeaders", multiValueHeaders);
+            event.put("multiValueQueryStringParameters", multiValueQueryParams);
+        } else {
+            event.put("headers", headers);
+            event.put("queryStringParameters", queryParams);
+        }
 
         boolean isBase64 = false;
         String bodyStr = null;
