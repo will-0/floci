@@ -688,10 +688,12 @@ public class EcsContainerManager implements DnsClientVpcSource {
                 }
             }
             // Inside the launch cleanup: a failed attachment leaves containers and a helper to remove.
-            if (task.getNetworkInterfaceId() != null && protectedNetwork == null) {
-                joinTaskVpcNetwork(task, taskDef, containerIds,
-                        sharedNamespace == null ? null : sharedNamespace.helperId(), region);
-                if (dnsVpc != null) {
+            if (task.getNetworkInterfaceId() != null) {
+                // A protected namespace joins too, so the task reaches what is served at VPC addresses, such as
+                // RDS endpoints; its firewall filters that interface like the other.
+                joinTaskVpcNetwork(task, taskDef, containerIds, protectedNetwork != null ? namespace.helperId()
+                        : sharedNamespace == null ? null : sharedNamespace.helperId(), region);
+                if (dnsVpc != null && protectedNetwork == null) {
                     if (sharedNamespace != null) {
                         registerContainerDnsAddresses(task.getTaskArn(), dnsVpc, sharedNamespace.helperId());
                     } else {

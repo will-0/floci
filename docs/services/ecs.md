@@ -420,7 +420,7 @@ that one address; Floci gives it to one container, the first in the task definit
 port, else the first, and the task's other containers do not answer at it. A task with
 [a shared task network](#same-task-localhost-for-awsvpc-tasks) gives it to the helper holding its
 namespace instead, so every container answers at it. A task in a security-group protected namespace
-keeps that namespace and does not join the VPC network.
+joins with that namespace, whose firewall filters the VPC network's interface like the other.
 
 #### Capacity providers
 
