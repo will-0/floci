@@ -398,6 +398,34 @@ class EcrServiceTest {
     }
 
     @Test
+    void exclusionFiltersDecideWhichTagsAreImmutable() {
+        service.createRepository(REPO, null, "MUTABLE", null, null, null, null, REGION);
+        List<RepositoryCreationTemplate.ExclusionFilter> releases =
+                List.of(new RepositoryCreationTemplate.ExclusionFilter("WILDCARD", "release-*"));
+
+        service.putImageTagMutability(REPO, null, "IMMUTABLE_WITH_EXCLUSION", releases, REGION);
+        assertFalse(service.isImageTagImmutable(REPO, ACCOUNT, REGION, "release-1"));
+        assertTrue(service.isImageTagImmutable(REPO, ACCOUNT, REGION, "latest"));
+
+        service.putImageTagMutability(REPO, null, "MUTABLE_WITH_EXCLUSION", releases, REGION);
+        assertTrue(service.isImageTagImmutable(REPO, ACCOUNT, REGION, "release-1"));
+        assertFalse(service.isImageTagImmutable(REPO, ACCOUNT, REGION, "latest"));
+    }
+
+    @Test
+    void exclusionFiltersBelongOnlyToTheExclusionSettings() {
+        service.createRepository(REPO, null, "MUTABLE", null, null, null, null, REGION);
+        List<RepositoryCreationTemplate.ExclusionFilter> filter =
+                List.of(new RepositoryCreationTemplate.ExclusionFilter("WILDCARD", "v*"));
+
+        assertThrows(AwsException.class,
+                () -> service.putImageTagMutability(REPO, null, "IMMUTABLE_WITH_EXCLUSION", null, REGION));
+        assertThrows(AwsException.class, () -> service.putImageTagMutability(REPO, null, "IMMUTABLE", filter, REGION));
+        assertThrows(AwsException.class, () -> service.putImageTagMutability(REPO, null, "IMMUTABLE_WITH_EXCLUSION",
+                List.of(new RepositoryCreationTemplate.ExclusionFilter("REGEX", "v.*")), REGION));
+    }
+
+    @Test
     void mutableRepositoryIsNotMarkedForDataPlaneTagProtection() {
         service.createRepository(REPO, null, "MUTABLE", null, null, null, null, REGION);
 

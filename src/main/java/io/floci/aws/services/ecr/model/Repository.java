@@ -4,6 +4,7 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,6 +21,7 @@ public class Repository {
     private String registryRepositoryName;
     private Instant createdAt;
     private String imageTagMutability = "MUTABLE";
+    private List<RepositoryCreationTemplate.ExclusionFilter> imageTagMutabilityExclusionFilters;
     private boolean scanOnPush;
     private String encryptionType = "AES256";
     private String kmsKey;
@@ -64,6 +66,8 @@ public class Repository {
     public String getLifecyclePolicyText() { return lifecyclePolicyText; }
     public void setLifecyclePolicyText(String lifecyclePolicyText) { this.lifecyclePolicyText = lifecyclePolicyText; }
 
+    public List<RepositoryCreationTemplate.ExclusionFilter> getImageTagMutabilityExclusionFilters() { return imageTagMutabilityExclusionFilters; }
+    public void setImageTagMutabilityExclusionFilters(List<RepositoryCreationTemplate.ExclusionFilter> filters) { this.imageTagMutabilityExclusionFilters = filters; }
     public String getRepositoryPolicyText() { return repositoryPolicyText; }
     public void setRepositoryPolicyText(String repositoryPolicyText) { this.repositoryPolicyText = repositoryPolicyText; }
 

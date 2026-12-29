@@ -46,6 +46,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -59,9 +60,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @ApplicationScoped
 public class EcrService implements ResourceProvider, Resettable {
+
+    private static final List<String> TAG_MUTABILITIES =
+            List.of("MUTABLE", "IMMUTABLE", "MUTABLE_WITH_EXCLUSION", "IMMUTABLE_WITH_EXCLUSION");
 
     /**
      * A private ECR registry host in any partition, {@code <account>.dkr.ecr.<region>.<dnsSuffix>},
@@ -1865,15 +1870,38 @@ public class EcrService implements ResourceProvider, Resettable {
 
     public Repository putImageTagMutability(String repositoryName, String registryId,
                                             String mutability, String region) {
-        if (mutability == null
-                || (!"MUTABLE".equals(mutability) && !"IMMUTABLE".equals(mutability))) {
-            throw new AwsException("InvalidParameterException",
-                    "imageTagMutability must be MUTABLE or IMMUTABLE", 400);
-        }
+        return putImageTagMutability(repositoryName, registryId, mutability, null, region);
+    }
+
+    /** As ECR does, a *_WITH_EXCLUSION setting takes 1 to 5 wildcard filters and the others take none. */
+    public Repository putImageTagMutability(String repositoryName, String registryId, String mutability,
+                                            List<RepositoryCreationTemplate.ExclusionFilter> filters, String region) {
+        validateTagMutability(mutability, filters);
         Repository repo = requireRepo(repositoryName, registryId, region);
         repo.setImageTagMutability(mutability);
+        repo.setImageTagMutabilityExclusionFilters(filters == null || filters.isEmpty() ? null : List.copyOf(filters));
         storeRepository(repo, region);
         return repo;
+    }
+
+    static void validateTagMutability(String mutability, List<RepositoryCreationTemplate.ExclusionFilter> filters) {
+        if (!TAG_MUTABILITIES.contains(mutability)) {
+            throw new AwsException("InvalidParameterException",
+                    "imageTagMutability must be one of " + String.join(", ", TAG_MUTABILITIES), 400);
+        }
+        int count = filters == null ? 0 : filters.size();
+        if (mutability.endsWith("_WITH_EXCLUSION") ? count < 1 || count > 5 : count > 0) {
+            throw new AwsException("InvalidParameterException", mutability.endsWith("_WITH_EXCLUSION")
+                    ? "imageTagMutabilityExclusionFilters must have 1 to 5 filters for " + mutability
+                    : "imageTagMutabilityExclusionFilters can only be used with a *_WITH_EXCLUSION setting", 400);
+        }
+        for (RepositoryCreationTemplate.ExclusionFilter filter : count == 0 ? List.<RepositoryCreationTemplate.ExclusionFilter>of() : filters) {
+            if (!"WILDCARD".equals(filter.filterType()) || filter.filter() == null
+                    || !filter.filter().matches("[0-9a-zA-Z._*-]{1,128}")) {
+                throw new AwsException("InvalidParameterException",
+                        "Each exclusion filter needs filterType WILDCARD and a filter matching [0-9a-zA-Z._*-]{1,128}", 400);
+            }
+        }
     }
 
     /**
@@ -1881,11 +1909,28 @@ public class EcrService implements ResourceProvider, Resettable {
      * asks outside any request, so the repository is read in the account its registry host names.
      */
     public boolean isImageTagImmutable(String repositoryName, String registryId, String region) {
+        return isImageTagImmutable(repositoryName, registryId, region, null);
+    }
+
+    /**
+     * Whether {@code tag} may not be overwritten: under IMMUTABLE_WITH_EXCLUSION a tag a filter matches stays
+     * mutable, and under MUTABLE_WITH_EXCLUSION only such a tag is immutable. A filter's {@code *} matches any run of
+     * characters, and the filter covers the whole tag.
+     */
+    public boolean isImageTagImmutable(String repositoryName, String registryId, String region, String tag) {
         String account = effectiveAccount(registryId);
-        return dataPlaneRepository(repositoryName, account, region)
-                .map(Repository::getImageTagMutability)
-                .filter("IMMUTABLE"::equals)
-                .isPresent();
+        return dataPlaneRepository(repositoryName, account, region).map(repo -> {
+            List<RepositoryCreationTemplate.ExclusionFilter> filters = repo.getImageTagMutabilityExclusionFilters();
+            boolean excluded = tag != null && filters != null && filters.stream().anyMatch(filter ->
+                    tag.matches(Arrays.stream(filter.filter().split("\\*", -1)).map(Pattern::quote)
+                            .collect(Collectors.joining(".*"))));
+            return switch (repo.getImageTagMutability()) {
+                case "IMMUTABLE" -> true;
+                case "IMMUTABLE_WITH_EXCLUSION" -> !excluded;
+                case "MUTABLE_WITH_EXCLUSION" -> excluded;
+                default -> false;
+            };
+        }).orElse(false);
     }
 
     /**
