@@ -2398,14 +2398,16 @@ public class EksService implements TagHandler, ResourceProvider, Ec2InstanceLaun
             currentCluster = describeCluster(clusterName);
             pendingFirst = pendingFirstNodeGroups.get(capacityKey);
             boolean firstGroup = firstNodeGroup(clusterKey, accountId).isEmpty() && pendingFirst == null;
-            if (firstGroup && !config.services().eks().mock() && clusterManager != null) {
+            // A group that runs its own nodes leaves the cluster's node, its control plane, as it is.
+            boolean sharedNode = !config.services().eks().mock() && clusterManager != null
+                    && !clusterManager.nodeGroupsRunOwnNodes();
+            if (firstGroup && sharedNode) {
                 applyFirstNodeGroupCapacity(clusterName, nodegroupName, currentCluster, nodeGroup);
                 if (currentCluster.getContainerId() != null && currentCluster.getStatus() == ClusterStatus.ACTIVE) {
                     LOG.infov("EKS cluster {0} is already running; nodegroup {1} node labels and taints are not applied to the running node",
                             clusterName, nodegroupName);
                 }
-            } else if (!firstGroup && pendingFirst == null
-                    && !config.services().eks().mock() && clusterManager != null) {
+            } else if (!firstGroup && pendingFirst == null && sharedNode) {
                 if (currentCluster.getNodeInstanceType() == null) {
                     firstNodeGroup(clusterKey, accountId).ifPresent(group ->
                             currentCluster.setNodeInstanceType(selectedNodeInstanceType(group)));
@@ -2472,7 +2474,8 @@ public class EksService implements TagHandler, ResourceProvider, Ec2InstanceLaun
                         .filter(saved -> arn.equals(saved.getNodegroupArn())).isPresent()) {
                     if (nodeGroup.getStatus() == NodegroupStatus.CREATING) {
                         if (!ownsPendingFirst && firstNodeGroup(clusterKey, accountId).isEmpty()
-                                && !config.services().eks().mock() && clusterManager != null) {
+                                && !config.services().eks().mock() && clusterManager != null
+                                && !clusterManager.nodeGroupsRunOwnNodes()) {
                             Cluster refreshedCluster = describeCluster(clusterName);
                             applyFirstNodeGroupCapacity(clusterName, nodegroupName, refreshedCluster, nodeGroup);
                         }

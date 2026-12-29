@@ -64,6 +64,8 @@ public class EksAutoModeLoadBalancers implements EksAutoModeCleanup {
     /** The tag keys Auto Mode sets, the only ones {@code AmazonEKSLoadBalancingPolicy} lets it set on them. */
     static final String STACK_TAG = "service.eks.amazonaws.com/stack"; // partition-literal: a tag key, not a host
     static final String SCHEME_ANNOTATION = "service.beta.kubernetes.io/aws-load-balancer-scheme";
+    static final String TYPE_ANNOTATION = "service.beta.kubernetes.io/aws-load-balancer-type";
+    static final String INTERNAL_ANNOTATION = "service.beta.kubernetes.io/aws-load-balancer-internal";
     private static final long NO_SUBNET_WARNING_INTERVAL_NANOS = TimeUnit.HOURS.toNanos(1);
 
     /** A pending Service's identity includes the cluster ARN, which scopes its account and Region. */
@@ -117,7 +119,7 @@ public class EksAutoModeLoadBalancers implements EksAutoModeCleanup {
             String region = eksService.clusterRegion(cluster);
             try {
                 RequestScopes.runAs(entry.accountId(), region, () -> {
-                    if (loadBalancingOn(cluster)) {
+                    if (loadBalancingOn(cluster) || clusterManager.nodeGroupsRunOwnNodes()) {
                         reconcile(cluster, region);
                     } else {
                         deleteLoadBalancers(cluster, region);
@@ -152,7 +154,8 @@ public class EksAutoModeLoadBalancers implements EksAutoModeCleanup {
      * Services that are gone.
      */
     synchronized void reconcile(Cluster cluster, String region) {
-        List<NlbService> services = nlbServices(kubectl.list(cluster, "services"),
+        boolean autoMode = loadBalancingOn(cluster);
+        List<NlbService> services = nlbServices(kubectl.list(cluster, "services"), autoMode,
                 clusterManager.runsWithoutServiceLb(cluster));
         Map<String, LoadBalancer> existing = resources.loadBalancersOf(cluster, region, STACK_TAG, "", "network");
         Instance node = clusterManager.getRegisteredClusterNodeInstance(cluster);
@@ -178,7 +181,9 @@ public class EksAutoModeLoadBalancers implements EksAutoModeCleanup {
         noSubnetWarnings.keySet().removeIf(key -> Objects.equals(key.clusterArn(), cluster.getArn())
                 && !pending.contains(key));
         existing.forEach((stack, lb) -> delete(cluster, region, stack, lb));
-        ingresses.reconcile(cluster, region, node, clusterManager.runningPodPrefixes(cluster));
+        if (autoMode) {
+            ingresses.reconcile(cluster, region, node, clusterManager.runningPodPrefixes(cluster));
+        }
     }
 
     private void warnNoEligibleSubnets(Cluster cluster, NlbService service, PendingService key) {
@@ -209,16 +214,20 @@ public class EksAutoModeLoadBalancers implements EksAutoModeCleanup {
     }
 
     /**
-     * The Services of {@code kubectl get services -A -o json} that get an Auto Mode Network Load Balancer: of type
-     * LoadBalancer, of its class (and with {@code classless}, of no class), with a TCP port on a NodePort.
+     * The Services of {@code kubectl get services -A -o json} that get a Network Load Balancer, with a TCP port on a
+     * NodePort: with {@code autoMode}, Auto Mode's, of type LoadBalancer and of its class (and with {@code classless},
+     * of no class); otherwise the AWS cloud provider's, of type LoadBalancer, of no class and annotated
+     * {@code service.beta.kubernetes.io/aws-load-balancer-type: nlb}.
      */
-    static List<NlbService> nlbServices(JsonNode list, boolean classless) {
+    static List<NlbService> nlbServices(JsonNode list, boolean autoMode, boolean classless) {
         List<NlbService> services = new ArrayList<>();
         for (JsonNode item : list.path("items")) {
             JsonNode spec = item.path("spec");
             String lbClass = JsonNodes.asText(spec.path("loadBalancerClass"), "");
+            boolean cloudProviderNlb = lbClass.isEmpty() && "nlb".equals(JsonNodes.asText(
+                    item.path("metadata").path("annotations").path(TYPE_ANNOTATION), ""));
             if (!"LoadBalancer".equals(JsonNodes.asText(spec.path("type")))
-                    || !(NLB_CLASS.equals(lbClass) || classless && lbClass.isEmpty())) {
+                    || !(autoMode ? NLB_CLASS.equals(lbClass) || classless && lbClass.isEmpty() : cloudProviderNlb)) {
                 continue;
             }
             List<ServicePort> ports = new ArrayList<>();
@@ -231,8 +240,12 @@ public class EksAutoModeLoadBalancers implements EksAutoModeCleanup {
                 continue;
             }
             JsonNode metadata = item.path("metadata");
+            JsonNode annotations = metadata.path("annotations");
+            // Auto Mode's are internal unless asked; the cloud provider's face the internet unless asked.
+            String unasked = autoMode || "true".equals(JsonNodes.asText(annotations.path(INTERNAL_ANNOTATION), ""))
+                    ? "internal" : "internet-facing";
             services.add(new NlbService(JsonNodes.asText(metadata.path("namespace")), JsonNodes.asText(metadata.path("name")),
-                    JsonNodes.asText(metadata.path("uid"), ""), JsonNodes.asText(metadata.path("annotations").path(SCHEME_ANNOTATION), "internal"),
+                    JsonNodes.asText(metadata.path("uid"), ""), JsonNodes.asText(annotations.path(SCHEME_ANNOTATION), unasked),
                     ports));
         }
         return services;

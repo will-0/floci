@@ -220,7 +220,7 @@ Floci supports the EKS cluster addon management plane for AWS SDKs and Terraform
 
 ### Metadata recording only
 
-Addons in Floci are recorded metadata only. Creating or updating an addon does not install or reconcile Kubernetes DaemonSets, Deployments, or custom resources inside the cluster container. The one effect inside it is the Pod Identity address of `eks-pod-identity-agent`, which Floci forwards itself rather than by running the agent.
+Addons in Floci are recorded metadata only. Creating or updating an addon does not install or reconcile Kubernetes DaemonSets, Deployments, or custom resources inside the cluster container. Two add-ons have an effect inside it: the Pod Identity address of `eks-pod-identity-agent`, which Floci forwards itself rather than by running the agent, and `aws-ebs-csi-driver`, whose provisioner name `ebs.csi.aws.com` Floci serves from the node's disk with the same local-path provisioner as [Auto Mode block storage](#storage-classes) while the add-on is installed, so a StorageClass naming it binds its claims.
 
 ## Cluster security group
 
@@ -800,6 +800,10 @@ When a node group specifies a `launchTemplate`, Floci resolves the launch templa
 
 When managed nodegroups are defined for a cluster, Floci applies their labels and taints to the Kubernetes worker node at startup via `--kubelet-arg` flags.
 
+#### Nodes of their own
+
+By default one k3s node stands for every node group of a cluster. With `FLOCI_SERVICES_EKS_NODE_GROUP_NODES=true` each node group instead runs `scalingConfig.desiredSize` nodes of its own, as k3s agents that join the cluster's node, which then keeps to the control plane as EKS's does. Each agent registers as a node named after its instance ID, with the group's labels, taints and instance type below, the zone of its subnet (round-robin over the group's subnets) and a provider ID of `aws:///<zone>/<instance-id>`, so workloads that spread over hosts or zones (pod anti-affinity, topology spread constraints) schedule as they would on EKS. An agent's k3s data lives on a volume of its own; scaling a group down or deleting it removes its agents and their volumes. Services of `type: LoadBalancer` annotated `service.beta.kubernetes.io/aws-load-balancer-type: nlb` then get a Network Load Balancer, as the in-tree AWS cloud provider gives them (see [Auto Mode load balancing for Services](#auto-mode-load-balancing-for-services)); it is internet-facing unless `service.beta.kubernetes.io/aws-load-balancer-internal: "true"` or the scheme annotation says otherwise. Each agent takes about 100 MB of memory besides its pods.
+
 #### Applied labels
 Floci configures `--kubelet-arg=node-labels=...` with the following entries:
 - Standard topology labels: `topology.kubernetes.io/region` and `topology.kubernetes.io/zone`.
@@ -1213,6 +1217,7 @@ since its kubelet needs a privileged instance container (see
 | `FLOCI_SERVICES_EKS_DATA_PATH` | `./data/eks` | Host bind-mount root for cluster data |
 | `FLOCI_SERVICES_EKS_DOCKER_NETWORK` | *(unset)* | Docker network for k3s containers (falls back to the global `FLOCI_SERVICES_DOCKER_NETWORK`, then Floci's own network) |
 | `FLOCI_SERVICES_EKS_KEEP_RUNNING_ON_SHUTDOWN` | `false` | Leave k3s containers running after Floci stops |
+| `FLOCI_SERVICES_EKS_NODE_GROUP_NODES` | `false` | Run each managed node group's desired nodes as k3s agents of their own instead of one shared node (see [Nodes of their own](#nodes-of-their-own)) |
 | `FLOCI_SERVICES_EKS_CONTROL_PLANE_RUNS_PODS_WITHOUT_NODES` | `true` | Run user pods on the k3s node of a cluster with no managed node group and no Auto Mode compute; `false` leaves them `Pending`, as EKS does (see [Control plane](#control-plane)) |
 | `FLOCI_SERVICES_EKS_ENDPOINT_MODE` | `host` | `describe-cluster` endpoint: `host` (`localhost:<hostPort>`) or `network` (container DNS) |
 | `FLOCI_SERVICES_EKS_ENDPOINT_HOST` | _(unset)_ | Hostname or IP address `host` mode advertises instead of `localhost`, for clients on other machines. Added to the k3s certificate as a SAN when the cluster's container is created |

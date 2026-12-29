@@ -344,8 +344,9 @@ public final class ContainerCaBundle {
     }
 
     /** The {@code floci.tls.extra-ca-path} file, when one is set; a blank value counts as unset. */
-    static Optional<Path> extraCaFile(EmulatorConfig config) {
-        return config.tls().extraCaPath().filter(path -> !path.isBlank()).map(Path::of);
+    public static Optional<Path> extraCaFile(EmulatorConfig config) {
+        return Optional.ofNullable(config.tls()).flatMap(EmulatorConfig.TlsConfig::extraCaPath)
+                .filter(path -> !path.isBlank()).map(Path::of);
     }
 
     /**

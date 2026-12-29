@@ -384,9 +384,7 @@ public class EksController {
         Cluster cluster = eksService.requireClusterInRequestRegion(name);
         Addon addon = addons.create(cluster, request);
         // After the add-on is stored and outside the add-on service's lock: the node is changed by an exec.
-        if (isPodIdentityAgent(addon)) {
-            clusterManager.podIdentityAgentChanged(cluster);
-        }
+        clusterManager.addonChanged(cluster, addon.addonName());
         return Response.ok(Map.of("addon", addon)).build();
     }
 
@@ -534,8 +532,8 @@ public class EksController {
         Cluster cluster = eksService.requireClusterInRequestRegion(name);
         Addon addon = addons.delete(cluster, addonName, Boolean.TRUE.equals(preserve));
         // With preserve, EKS leaves the add-on's software running on the cluster, and so its answers.
-        if (isPodIdentityAgent(addon) && !Boolean.TRUE.equals(preserve)) {
-            clusterManager.podIdentityAgentChanged(cluster);
+        if (!Boolean.TRUE.equals(preserve)) {
+            clusterManager.addonChanged(cluster, addon.addonName());
         }
         return Response.ok(Map.of("addon", addon)).build();
     }
@@ -620,9 +618,5 @@ public class EksController {
         Cluster cluster = eksService.requireClusterInRequestRegion(name);
         PodIdentityAssociation association = podIdentityAssociations.delete(cluster, associationId);
         return Response.ok(Map.of("association", association)).build();
-    }
-
-    private static boolean isPodIdentityAgent(Addon addon) {
-        return EksPodIdentityWebhook.POD_IDENTITY_ADDON.equalsIgnoreCase(addon.addonName());
     }
 }
