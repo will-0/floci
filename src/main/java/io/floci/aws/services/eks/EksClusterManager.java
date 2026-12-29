@@ -1876,6 +1876,25 @@ public class EksClusterManager
         }
     }
 
+    /**
+     * What pod requests keep of themselves so pods fit the cluster's nodes ({@link EksPodRequests}): with node groups
+     * running nodes of their own, the least share of its instance type any group's node gets.
+     */
+    EksPodRequests.Scale podRequestScale(Cluster cluster) {
+        EksPodRequests.Scale scale = EksPodRequests.Scale.NONE;
+        if (!nodeGroupsRunOwnNodes()) {
+            return scale;
+        }
+        for (Nodegroup group : listActiveNodegroups(cluster)) {
+            Optional<CatalogInstanceType> type = instanceTypeCatalog.find(resolveNodegroupInstanceType(cluster, group));
+            Optional<EksNodeCapacity.Limits> node = nodeGroupCapacity(cluster, group);
+            if (type.isPresent() && node.isPresent()) {
+                scale = scale.fit(type.get(), node.get());
+            }
+        }
+        return scale;
+    }
+
     /** The Availability Zone of {@code subnetId}, in the cluster's account and Region. */
     Optional<String> subnetZone(Cluster cluster, String subnetId) {
         Ec2Service ec2 = ec2Service();
@@ -2527,15 +2546,26 @@ public class EksClusterManager
                 fi
                 """.formatted(uidMap, cgroupRoot)
                 + RESTRICTED_OOM_SCORE_SCRIPT
+                + INOTIFY_INSTANCES_SCRIPT
                 + SharedMounts.thenExec(program, "CSI drivers and an external CNI may not work");
     }
+
+    /**
+     * containerd, the kubelet and k3s each hold inotify instances, which nodes share with their Docker host: a host
+     * left at the kernel's default of 128 runs out after a handful of nodes, and the next one exits with "too many
+     * open files". A node raises the host's limit to 1024 when it is lower and the node may.
+     */
+    static final String INOTIFY_INSTANCES_SCRIPT = """
+            i=/proc/sys/fs/inotify/max_user_instances
+            [ "$(cat $i)" -ge 1024 ] 2>/dev/null || (echo 1024 > $i) 2>/dev/null || :
+            """;
 
     /**
      * A Docker host that withholds {@code CAP_SYS_RESOURCE} from its containers, as some sandboxes do, lets no process
      * in the node lower its OOM score, and runc does that for every pod sandbox ("failed to update
      * /proc/self/oom_score_adj: Permission denied"). containerd then keeps each container's score at or above its own,
      * as k3s has it do in a user namespace, through a template that imports the setting beside k3s's own
-     * configuration. A template the node already has is left as it is.
+     * configuration. A template other than this one is left as it is.
      */
     static final String RESTRICTED_OOM_SCORE_SCRIPT = """
             if ! (echo -1 > /proc/self/oom_score_adj) 2>/dev/null; then

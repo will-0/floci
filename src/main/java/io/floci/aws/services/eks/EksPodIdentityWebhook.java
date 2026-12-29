@@ -161,6 +161,7 @@ public class EksPodIdentityWebhook {
     private final ServiceAccountReader serviceAccounts;
     private final Function<Cluster, String> regionOf;
     private final Duration lookupTimeout;
+    private final Function<Cluster, EksPodRequests.Scale> requestScale;
     private final Map<String, KnownAccounts> knownAccounts = new ConcurrentHashMap<>();
     // A read runs apart from the admission request, so a Docker call that hangs before kubectl even starts still
     // leaves the webhook answering within lookupTimeout.
@@ -175,13 +176,14 @@ public class EksPodIdentityWebhook {
                                  ContainerReachableEndpoint endpoint, EksClusterManager clusterManager) {
         this(eks, addons, associations, () -> podReachableEndpoint(endpoint.baseUrl(false)),
                 cluster -> clusterManager.serviceAccounts(cluster, SERVICE_ACCOUNTS_READ_SECONDS),
-                clusterManager::clusterRegion, Duration.ofSeconds(SERVICE_ACCOUNT_LOOKUP_SECONDS));
+                clusterManager::clusterRegion, Duration.ofSeconds(SERVICE_ACCOUNT_LOOKUP_SECONDS),
+                clusterManager::podRequestScale);
     }
 
     EksPodIdentityWebhook(EksService eks, EksAddonService addons,
                           EksPodIdentityAssociationService associations, Supplier<String> flociEndpoint,
                           ServiceAccountReader serviceAccounts, Function<Cluster, String> regionOf,
-                          Duration lookupTimeout) {
+                          Duration lookupTimeout, Function<Cluster, EksPodRequests.Scale> requestScale) {
         this.eks = eks;
         this.addons = addons;
         this.associations = associations;
@@ -189,6 +191,7 @@ public class EksPodIdentityWebhook {
         this.serviceAccounts = serviceAccounts;
         this.regionOf = regionOf;
         this.lookupTimeout = lookupTimeout;
+        this.requestScale = requestScale;
     }
 
     /**
@@ -243,14 +246,16 @@ public class EksPodIdentityWebhook {
             return List.of();
         }
         String serviceAccount = serviceAccountOf(pod);
-        return RequestScopes.callAs(accountId, () -> {
+        List<Map<String, Object>> patch = new ArrayList<>(RequestScopes.callAs(accountId, () -> {
             if (podIdentityAgentInstalled(cluster.get()) && hasAssociation(cluster.get(), namespace, serviceAccount)) {
                 return buildPatch(pod, flociEndpoint.get());
             }
             Optional<WebIdentity> webIdentity = webIdentity(cluster.get(), lookup, namespace, serviceAccount, pod);
             return webIdentity.isEmpty() ? List.<Map<String, Object>>of()
                     : buildWebIdentityPatch(pod, webIdentity.get(), regionOf.apply(cluster.get()), flociEndpoint.get());
-        });
+        }));
+        patch.addAll(EksPodRequests.patch(pod, RequestScopes.callAs(accountId, () -> requestScale.apply(cluster.get()))));
+        return patch;
     }
 
     /**
