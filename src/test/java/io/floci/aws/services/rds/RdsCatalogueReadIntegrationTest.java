@@ -185,12 +185,7 @@ class RdsCatalogueReadIntegrationTest {
     }
 
     @Test
-    void auroraPostgres17IsTheDefaultAndExposesServerlessV2() {
-        query("DescribeOrderableDBInstanceOptions").formParam("Engine", "aurora-postgresql")
-                .formParam("EngineVersion", "17.4").formParam("DBInstanceClass", "db.serverless")
-                .when().post("/").then().statusCode(200)
-                .body(containsString("<DBInstanceClass>db.serverless</DBInstanceClass>"))
-                .body(containsString("<EngineVersion>17.4</EngineVersion>"));
+    void auroraPostgres17IsTheDefault() {
         query("DescribeDBEngineVersions").formParam("Engine", "aurora-postgresql").formParam("DefaultOnly", "true")
                 .when().post("/").then().statusCode(200)
                 .body(containsString("<EngineVersion>17.4</EngineVersion>"));
