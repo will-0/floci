@@ -250,7 +250,10 @@ Two deliberate divergences from AWS in identity provider registration:
 - **No create-time validation of `ProviderDetails`.** AWS resolves an OIDC provider's
   `oidc_issuer` discovery document while handling `CreateIdentityProvider`, and rejects
   the call when it is unreachable. Floci stores `ProviderDetails` opaquely and makes no
-  outbound request, so it also does not enforce the per-provider-type required keys.
+  outbound request, so it also does not enforce the per-provider-type required keys. An OIDC
+  provider set up with `oidc_issuer` and without `authorize_url`, `token_url` or
+  `attributes_url` has the missing endpoints read from the issuer's discovery document during
+  sign-in instead, and they are not added to the stored `ProviderDetails`.
 - **No injected provider defaults.** AWS adds keys such as
   `attributes_url_add_attributes` to an OIDC provider's stored details; Floci returns
   only what was supplied, including for Google. Effective Google endpoints are resolved

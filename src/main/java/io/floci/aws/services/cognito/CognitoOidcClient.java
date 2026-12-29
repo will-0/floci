@@ -43,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Stream;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -173,6 +174,34 @@ public class CognitoOidcClient implements AutoCloseable {
     IdentityProvider googleProvider(IdentityProvider provider) {
         Map<String, String> details = new LinkedHashMap<>(provider.getProviderDetails());
         details.putAll(googleEndpoints(provider.getProviderName()));
+        return withDetails(provider, details);
+    }
+
+    /**
+     * An OIDC provider set up with its issuer alone, with the endpoints Cognito discovers from the
+     * issuer filled in where the provider names none.
+     */
+    IdentityProvider oidcProvider(IdentityProvider provider) {
+        Map<String, String> details = provider.getProviderDetails();
+        String issuer = details.get("oidc_issuer");
+        if (issuer == null || issuer.isBlank()
+                || Stream.of("authorize_url", "token_url", "attributes_url").allMatch(name -> present(details, name))) {
+            return provider;
+        }
+        Map<String, String> merged = new LinkedHashMap<>(discoveredEndpoints(issuer, provider.getProviderName()));
+        details.forEach((name, value) -> {
+            if (value != null && !value.isBlank()) {
+                merged.put(name, value);
+            }
+        });
+        return withDetails(provider, merged);
+    }
+
+    private static boolean present(Map<String, String> details, String name) {
+        return details.get(name) != null && !details.get(name).isBlank();
+    }
+
+    private static IdentityProvider withDetails(IdentityProvider provider, Map<String, String> details) {
         IdentityProvider resolved = new IdentityProvider();
         resolved.setUserPoolId(provider.getUserPoolId());
         resolved.setProviderName(provider.getProviderName());
@@ -193,23 +222,26 @@ public class CognitoOidcClient implements AutoCloseable {
                     "oidc_issuer", GOOGLE_ISSUER);
         }
         validateGoogleIssuer(providerName);
-        String discoveryUrl = googleIssuer + (googleIssuer.endsWith("/") ? "" : "/")
-                + ".well-known/openid-configuration";
+        return discoveredEndpoints(googleIssuer, providerName);
+    }
+
+    private Map<String, String> discoveredEndpoints(String issuer, String providerName) {
+        String discoveryUrl = issuer + (issuer.endsWith("/") ? "" : "/") + ".well-known/openid-configuration";
         HttpUriRequestBase request = buildRequest(discoveryUrl, providerName, "discovery", uri -> {
             HttpGet get = new HttpGet(uri);
             get.addHeader("Accept", "application/json");
             return get;
         });
         JsonNode discovery = send(request, providerName, "discovery", "discovery request");
-        if (!googleIssuer.equals(JsonNodes.asText(discovery.path("issuer")))) {
+        if (!issuer.equals(JsonNodes.asText(discovery.path("issuer")))) {
             throw new AwsException("InvalidParameterException", "Identity provider discovery issuer does not match "
-                    + "the configured Google issuer", 400);
+                    + "the configured issuer", 400);
         }
         Map<String, String> endpoints = new LinkedHashMap<>();
         endpoints.put("authorize_url", discoveryEndpoint(discovery, "authorization_endpoint", providerName));
         endpoints.put("token_url", discoveryEndpoint(discovery, "token_endpoint", providerName));
         endpoints.put("attributes_url", discoveryEndpoint(discovery, "userinfo_endpoint", providerName));
-        endpoints.put("oidc_issuer", googleIssuer);
+        endpoints.put("oidc_issuer", issuer);
         return endpoints;
     }
 

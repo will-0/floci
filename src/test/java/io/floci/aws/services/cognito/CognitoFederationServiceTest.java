@@ -382,6 +382,23 @@ class CognitoFederationServiceTest {
     }
 
     @Test
+    void anOidcProviderWithOnlyAnIssuerSignsInThroughItsDiscoveredEndpoints() throws Exception {
+        try (MockOidcProvider issuer = new MockOidcProvider()) {
+            createProvider("Issuer", "OIDC", Map.of("client_id", "client", "client_secret", "secret",
+                    "attributes_request_method", "GET", "oidc_issuer", issuer.baseUrl()), Map.of("email", "email"));
+
+            String redirect = federationService.beginAuthorization(pool.getId(), "cognito-client",
+                    "https://application.example.test/callback", List.of("openid"), "nonce-value", "Issuer");
+            assertTrue(redirect.startsWith(issuer.baseUrl() + "/authorize?"), redirect);
+            String code = federationService.completeAuthorization(queryValue(redirect, "state"), "provider-code");
+            CognitoAuthorizationCode storedCode = stateStore.consumeAuthorizationCode(code).orElseThrow();
+
+            assertTrue(cognitoService.adminGetUser(pool.getId(), storedCode.userId()).getUsername()
+                    .startsWith("Issuer_"));
+        }
+    }
+
+    @Test
     void googleEndpointOverridesComeOnlyFromServerConfiguration() {
         Map<String, String> supplied = Map.of("client_id", "google-client",
                 "authorize_url", "https://untrusted.example/authorize", "token_url", "https://untrusted.example/token",

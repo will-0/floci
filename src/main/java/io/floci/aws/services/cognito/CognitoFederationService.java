@@ -187,7 +187,7 @@ public class CognitoFederationService {
             throw new AwsException("InvalidParameterException", "Identity provider " + stored.getProviderName()
                     + " must have ProviderType OIDC or Google", 400);
         }
-        return stored;
+        return oidcClient.oidcProvider(stored);
     }
 
     private Map<String, String> mapAttributes(IdentityProvider provider, JsonNode claims) {
@@ -244,7 +244,7 @@ public class CognitoFederationService {
             throw new AwsException("InvalidParameterException", "Identity provider " + provider.getProviderName()
                     + " must have ProviderType OIDC or Google", 400);
         }
-        return provider;
+        return oidcClient.oidcProvider(provider);
     }
 
     private void validateAuthorizeEndpoint(String endpoint, String providerName) {
