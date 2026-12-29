@@ -70,8 +70,8 @@ public class CloudFrontKeyValueStoreService implements StoredResourceArns {
 
     public synchronized KeyValueStore create(String name, String comment) {
         validateName(name);
-        String effectiveComment = comment == null ? "" : comment;
-        validateComment(effectiveComment);
+        // AWS stores no comment when the request has none and omits it from every response.
+        validateComment(comment);
         if (store.get(name).isPresent()) {
             throw new AwsException("EntityAlreadyExists", "The Key Value Store already exists.", 409);
         }
@@ -83,7 +83,7 @@ public class CloudFrontKeyValueStoreService implements StoredResourceArns {
         KeyValueStore created = new KeyValueStore();
         created.setName(name);
         created.setId(UUID.randomUUID().toString());
-        created.setComment(effectiveComment);
+        created.setComment(comment);
         created.setArn(regionResolver.buildGlobalArn("cloudfront", "key-value-store/" + created.getId()));
         created.setStatus(STATUS_READY);
         created.setEtag(newEtag());
@@ -330,7 +330,7 @@ public class CloudFrontKeyValueStoreService implements StoredResourceArns {
     }
 
     private static void validateComment(String comment) {
-        if (comment.length() > MAX_COMMENT_LENGTH) {
+        if (comment != null && comment.length() > MAX_COMMENT_LENGTH) {
             throw new AwsException("InvalidArgument",
                     "The Key Value Store comment must be at most " + MAX_COMMENT_LENGTH + " characters.", 400);
         }

@@ -3103,7 +3103,7 @@ public class CloudFrontController {
     private static XmlBuilder appendKeyValueStoreFields(XmlBuilder xml, KeyValueStore kvs) {
         return xml.elem("Name", kvs.getName())
                 .elem("Id", kvs.getId())
-                .elem("Comment", kvs.getComment() != null ? kvs.getComment() : "")
+                .elem("Comment", kvs.getComment())
                 .elem("ARN", kvs.getArn())
                 .elem("Status", kvs.getStatus())
                 .elem("LastModifiedTime",

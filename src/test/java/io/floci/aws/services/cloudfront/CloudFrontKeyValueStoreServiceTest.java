@@ -66,6 +66,11 @@ class CloudFrontKeyValueStoreServiceTest {
     }
 
     @Test
+    void createWithoutACommentStoresNone() {
+        assertNull(newService().create("tenants", null).getComment());
+    }
+
+    @Test
     void describeOfAnUnknownStoreIsEntityNotFound() {
         assertError("EntityNotFound", 404, () -> newService().describe("missing"));
     }
