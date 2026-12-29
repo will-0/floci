@@ -1,6 +1,7 @@
 package io.floci.aws.services.cognito;
 
 import io.floci.aws.core.common.AwsException;
+import io.floci.aws.core.common.JacksonConfig;
 import io.floci.aws.core.common.JsonNodes;
 import io.floci.aws.services.cognito.model.CognitoAuthorizationCode;
 import io.floci.aws.services.cognito.model.CognitoAuthorizationTransaction;
@@ -9,6 +10,7 @@ import io.floci.aws.services.cognito.model.IdentityProvider;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -16,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,7 @@ public class CognitoFederationService {
     private static final Duration TRANSACTION_LIFETIME = Duration.ofMinutes(5);
     private static final Duration AUTHORIZATION_CODE_LIFETIME = Duration.ofMinutes(5);
     private static final String OIDC_PROVIDER_TYPE = "OIDC";
+    private static final ObjectMapper MAPPER = JacksonConfig.jsonMapper();
 
     private final CognitoService cognitoService;
     private final CognitoFederationStateStore stateStore;
@@ -99,14 +103,27 @@ public class CognitoFederationService {
         JsonNode claims = oidcClient.fetchClaims(provider, accessToken);
         String subject = requiredText(claims, "sub", "subject");
         String issuer = optionalText(claims, "iss");
+        Map<String, Object> attributes = new LinkedHashMap<>();
+        attributes.put("tokenResponse", tokenResponse);
+        attributes.put("idToken", idTokenClaims(tokenResponse));
+        attributes.put("userInfo", claims);
+        Map<String, String> federated = cognitoService.inboundFederation(transaction.userPoolId(),
+                transaction.clientId(), provider, attributes);
         CognitoUser user = cognitoService.provisionFederatedUser(transaction.userPoolId(), provider,
-                subject, issuer, mapAttributes(provider, claims));
+                subject, issuer, mapAttributes(provider, federated.isEmpty() ? claims : MAPPER.valueToTree(federated)));
         Instant signedInAt = clock.instant();
         CognitoAuthorizationCode authorizationCode = new CognitoAuthorizationCode(
                 transaction.userPoolId(), transaction.clientId(), user.getUsername(), transaction.redirectUri(),
                 transaction.scopes(), transaction.nonce(), transaction.codeChallenge(),
                 signedInAt, signedInAt.plus(AUTHORIZATION_CODE_LIFETIME));
         return stateStore.putAuthorizationCode(authorizationCode);
+    }
+
+    /** The claims of the ID token the provider's token endpoint returned over TLS, which vouches for its issuer. */
+    private JsonNode idTokenClaims(JsonNode tokenResponse) {
+        String idToken = optionalText(tokenResponse, "id_token");
+        String[] parts = idToken == null ? new String[0] : idToken.split("\\.");
+        return parts.length < 2 ? MAPPER.createObjectNode() : MAPPER.readTree(Base64.getUrlDecoder().decode(parts[1]));
     }
 
     /**

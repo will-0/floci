@@ -7,6 +7,7 @@ import io.floci.aws.core.common.RegionResolver;
 import io.floci.aws.services.acm.AcmService;
 import io.floci.aws.services.cognito.model.CognitoGroup;
 import io.floci.aws.services.cognito.model.CognitoUser;
+import io.floci.aws.services.cognito.model.IdentityProvider;
 import io.floci.aws.services.cognito.model.ResourceServerScope;
 import io.floci.aws.services.cognito.model.UserPool;
 import io.floci.aws.services.cognito.model.UserPoolClient;
@@ -1242,6 +1243,29 @@ class CognitoLambdaTriggersTest {
 
         Map<String, Object> claims = MAPPER.readValue(decodeJwtPayload(accessToken), new TypeReference<>() {});
         assertFalse(claims.containsKey("scope"), "suppressing the only scope leaves no scope claim: " + claims);
+    }
+
+    @Test
+    void inboundFederationGetsTheProvidersTokensAndMapsTheAttributesItReturns() throws Exception {
+        UserPool pool = createPoolWithLambdaConfig(Map.of("InboundFederation", Map.of(
+                "LambdaArn", "arn:aws:lambda:::inbound", "LambdaVersion", "V1_0")));
+        UserPoolClient client = createClient(pool);
+        IdentityProvider provider = new IdentityProvider();
+        provider.setProviderName("Issuer");
+        provider.setProviderType("OIDC");
+        when(lambdaService.invoke(anyString(), eq("arn:aws:lambda:::inbound"), any(byte[].class), any()))
+                .thenReturn(ok(Map.of("userAttributesToMap", Map.of("email", "mapped@example.test"))));
+
+        Map<String, String> attributes = service.inboundFederation(pool.getId(), client.getClientId(), provider,
+                Map.of("idToken", Map.of("sub", "subject")));
+
+        assertEquals(Map.of("email", "mapped@example.test"), attributes);
+        ArgumentCaptor<byte[]> payload = ArgumentCaptor.forClass(byte[].class);
+        verify(lambdaService).invoke(anyString(), eq("arn:aws:lambda:::inbound"), payload.capture(), any());
+        JsonNode event = MAPPER.readTree(payload.getValue());
+        assertEquals("InboundFederation_ExternalProvider", event.path("triggerSource").asString());
+        assertEquals(client.getClientId(), event.path("callerContext").path("clientId").asString());
+        assertEquals("subject", event.path("request").path("attributes").path("idToken").path("sub").asString());
     }
 
     @Test

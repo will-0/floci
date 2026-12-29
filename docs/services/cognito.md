@@ -27,6 +27,12 @@ responses return Cognito Lambda errors instead of issuing tokens without the tri
 `UserLambdaValidationException` and the message `<Trigger> failed with error <errorMessage>.`,
 where `errorMessage` is taken verbatim from the function's error payload, as on AWS.
 
+An `InboundFederation` trigger fires when a user signs in through an OIDC provider, with triggerSource
+`InboundFederation_ExternalProvider` and a `request` naming the provider and carrying its `attributes`:
+the `tokenResponse`, the `idToken` claims and the `userInfo` claims. The `userAttributesToMap` it returns
+stand in for the provider's claims before the provider's attribute mapping applies; an empty map keeps the
+claims, and a function error refuses the sign-in.
+
 Sign-in by a disabled user fails with `NotAuthorizedException` (`User is disabled.`), as on AWS.
 
 `AdminCreateUser`, `SignUp`, `AdminUpdateUserAttributes` and `UpdateUserAttributes` reject

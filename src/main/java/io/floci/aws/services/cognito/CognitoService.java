@@ -3226,6 +3226,14 @@ public class CognitoService implements ResourceProvider, StoredResourceArns {
                 .findFirst();
     }
 
+    Map<String, String> inboundFederation(String userPoolId, String clientId, IdentityProvider provider,
+                                          Map<String, Object> attributes) {
+        UserPool pool = describeUserPool(userPoolId);
+        return pool.getLambdaConfig() == null || !pool.getLambdaConfig().containsKey("InboundFederation") ? Map.of()
+                : authFlowHandler.fireInboundFederation(pool, describeUserPoolClient(userPoolId, clientId), provider,
+                        attributes);
+    }
+
     public CognitoUser provisionFederatedUser(String userPoolId, IdentityProvider provider, String subject,
                                                String issuer, Map<String, String> mappedAttributes) {
         UserPool pool = describeUserPool(userPoolId);

@@ -7,6 +7,7 @@ import io.floci.aws.core.common.RegionResolver;
 import io.floci.aws.core.common.SmithyValidationErrors;
 import io.floci.aws.services.cognito.model.CognitoGroup;
 import io.floci.aws.services.cognito.model.CognitoUser;
+import io.floci.aws.services.cognito.model.IdentityProvider;
 import io.floci.aws.services.cognito.model.UserPool;
 import io.floci.aws.services.cognito.model.UserPoolClient;
 import io.floci.aws.services.cognito.verification.VerificationCode;
@@ -2743,6 +2744,28 @@ final class CognitoAuthFlowHandler {
     CognitoService.ClaimsOverride preTokenGenerationForHostedAuth(UserPool pool, UserPoolClient client,
                                                                   CognitoUser user, List<String> scopes) {
         return firePreTokenGeneration(pool, client, user, Map.of(), "TokenGeneration_HostedAuth", scopes);
+    }
+
+    /**
+     * Fires InboundFederation, if configured, with the provider's token response, ID token claims and user info.
+     * Returns the attributes its response maps, which stand in for the provider's before the attribute mapping
+     * applies, or none to keep the provider's.
+     */
+    Map<String, String> fireInboundFederation(UserPool pool, UserPoolClient client, IdentityProvider provider,
+                                              Map<String, Object> attributes) {
+        TriggerResult result = invokeTrigger(pool, client, null, "InboundFederation",
+                "InboundFederation_ExternalProvider", Map.of("providerName", provider.getProviderName(),
+                        "providerType", provider.getProviderType(), "attributes", attributes));
+        if (result.errored()) {
+            throw blockingTriggerFailure(result, "InboundFederation");
+        }
+        if (!result.configured() || !(result.response().get("userAttributesToMap") instanceof Map<?, ?> values)
+                || values.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> attributesToMap = new LinkedHashMap<>();
+        values.forEach((key, value) -> attributesToMap.put(String.valueOf(key), String.valueOf(value)));
+        return attributesToMap;
     }
 
     /**
