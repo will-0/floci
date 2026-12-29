@@ -1314,6 +1314,8 @@ floci:
       enabled: true
     guardduty:
       enabled: true
+      malware-scan:
+        enabled: false             # FLOCI_SERVICES_GUARDDUTY_MALWARE_SCAN_ENABLED: scan covered objects with clamd
     emrserverless:
       enabled: true
       job-run-duration-seconds: 0   # 0 = BATCH job runs succeed as soon as they start

@@ -1118,6 +1118,15 @@ public class GuardDutyService implements StoredResourceArns {
         return adminAccountId;
     }
 
+    /** The active plan in the current account and {@code region} that covers an object, if any. */
+    public Optional<MalwareProtectionPlan> protectionFor(String region, String bucket, String key) {
+        return malwareProtectionPlanStore.scan(entry -> entry.startsWith(region + "::")).stream()
+                .filter(plan -> "ACTIVE".equals(plan.getStatus()) && bucket.equals(plan.getBucketName()))
+                .filter(plan -> plan.getObjectPrefixes() == null || plan.getObjectPrefixes().isEmpty()
+                        || plan.getObjectPrefixes().stream().anyMatch(key::startsWith))
+                .findFirst();
+    }
+
     private static String storageKey(String region, String id) {
         return region + "::" + id;
     }

@@ -46,11 +46,18 @@ matches for not-found detection, mirroring AWS.
 
 ## Malware Protection plans
 
-Plans are management plane only. Floci stores the plan and answers the five operations above, and
+Floci stores the plan and answers the five operations above, and
 `AWS::GuardDuty::MalwareProtectionPlan` is provisioned from CloudFormation (`Ref` and
 `Fn::GetAtt MalwareProtectionPlanId` are the plan id; `Arn`, `CreatedAt`, `Status` and
-`StatusReasons` are also set). No object is scanned, no `GuardDutyMalwareScanStatus` tag is written,
-and no scan-result event is published, so a plan stays `ACTIVE` with no status reasons.
+`StatusReasons` are also set). A plan stays `ACTIVE` with no status reasons.
+
+With `FLOCI_SERVICES_GUARDDUTY_MALWARE_SCAN_ENABLED=true`, each object written to a plan's bucket under
+one of its prefixes is scanned with clamd, in a container of `FLOCI_SERVICES_GUARDDUTY_MALWARE_SCAN_IMAGE`
+(`clamav/clamav-debian:1.4`) started on the first scan. When the plan's tagging action is `ENABLED`, the
+object version is then tagged `GuardDutyMalwareScanStatus` with `NO_THREATS_FOUND`, `THREATS_FOUND`,
+`UNSUPPORTED` (encrypted, or over `..._MAX_BYTES`, 100 MiB) or `FAILED`. The first start waits for freshclam
+to download the signature database into a named volume, up to `..._STARTUP_TIMEOUT_SECONDS` (600); later
+starts reuse it. No scan-result event is published. Scanning is off by default.
 
 A bucket has at most one plan per account and region: a second `CreateMalwareProtectionPlan` for
 the same bucket fails with `ConflictException`, unless it repeats the earlier request's
@@ -116,7 +123,7 @@ aws guardduty delete-detector --detector-id "$DETECTOR_ID"
   submitted — sufficient for Terraform's `aws_guardduty_organization_configuration`,
   `aws_guardduty_organization_configuration_feature`, and
   `aws_guardduty_organization_admin_account` resources in a single-account workflow.
-- No findings are generated: detection, malware scans, and the findings APIs
+- No findings are generated: detection and the findings APIs
   (`ListFindings`, `GetFindings`, filters, and publishing destinations) are not implemented.
 - Member creation and listing are implemented. Invitation, IP-set, threat-intel, and coverage APIs are not implemented.
 - The deprecated `dataSources` request/response structures are not modeled; the Terraform

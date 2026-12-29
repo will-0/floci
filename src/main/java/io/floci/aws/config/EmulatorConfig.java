@@ -1226,6 +1226,28 @@ public interface EmulatorConfig {
     interface GuardDutyServiceConfig {
         @WithDefault("true")
         boolean enabled();
+
+        MalwareScanConfig malwareScan();
+    }
+
+    /** Scanning objects that a Malware Protection plan covers, with clamd. Env: FLOCI_SERVICES_GUARDDUTY_MALWARE_SCAN_* */
+    interface MalwareScanConfig {
+        @WithDefault("false")
+        boolean enabled();
+
+        @WithDefault("clamav/clamav-debian:1.4")
+        String image();
+
+        @WithDefault("120")
+        int scanTimeoutSeconds();
+
+        /** freshclam downloads the signature database before clamd answers, on the first start only. */
+        @WithDefault("600")
+        int startupTimeoutSeconds();
+
+        /** GuardDuty's own limit: a larger object is tagged UNSUPPORTED rather than scanned. */
+        @WithDefault("104857600")
+        long maxBytes();
     }
 
     interface EmrContainersServiceConfig {
