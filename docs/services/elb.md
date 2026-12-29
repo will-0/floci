@@ -257,6 +257,11 @@ not evaluate security-group ingress or egress rules, target security-group refer
 network ACLs, or VPC/subnet routing. An `internal` scheme does not create a private
 network boundary on the host. These declarations do not isolate reachable targets.
 
+Under security-group enforcement (`FLOCI_NETWORK_SECURITY_GROUP_ENFORCEMENT_ENABLED`), a target behind its own
+security groups, such as an ECS task, sees the proxy's and the health checker's connections come from Floci's
+address, which its rules treat as a member of every load balancer's security groups in the VPC: a target that
+admits a load balancer's group admits that load balancer's traffic, as on AWS.
+
 `EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic` is not handled by
 `SetSecurityGroups`, is not returned as an enforcement setting, and does not filter
 traffic. PrivateLink endpoint declarations do not add a separate ELBv2 ingress path

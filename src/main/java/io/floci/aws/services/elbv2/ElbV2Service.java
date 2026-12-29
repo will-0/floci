@@ -17,6 +17,8 @@ import io.floci.aws.core.storage.AccountAwareStorageBackend;
 import io.floci.aws.core.storage.StorageFactory;
 import io.floci.aws.services.acm.AcmCertificateReferenceProvider.CertificateReference;
 import io.floci.aws.services.ec2.Ec2Service;
+import io.floci.aws.services.ec2.SecurityGroupNftCompiler;
+import io.floci.aws.services.ec2.SecurityGroupPeerSource;
 import io.floci.aws.services.ec2.VpcAddressRelays;
 import io.floci.aws.services.ec2.VpcDependencyProvider;
 import io.floci.aws.services.ec2.model.Subnet;
@@ -48,7 +50,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @ApplicationScoped
-public class ElbV2Service implements ResourceProvider, ServerCertificateReferenceProvider, VpcDependencyProvider {
+public class ElbV2Service implements ResourceProvider, ServerCertificateReferenceProvider, VpcDependencyProvider,
+        SecurityGroupPeerSource {
 
     private static final Logger LOG = Logger.getLogger(ElbV2Service.class);
     private static final String DEFAULT_SSL_POLICY = "ELBSecurityPolicy-2016-08";
@@ -124,6 +127,22 @@ public class ElbV2Service implements ResourceProvider, ServerCertificateReferenc
     @Inject
     public ElbV2Service(ElbV2LoadBalancerAddresses addresses) {
         this.addresses = addresses;
+    }
+
+    /**
+     * Floci proxies every load balancer's traffic, and probes its targets' health, from its own address, so to its
+     * targets' security groups that address is a member of each load balancer's groups.
+     */
+    @Override
+    public List<SecurityGroupNftCompiler.Endpoint> securityGroupPeers(String flociAddress) {
+        return allAccounts(loadBalancers, loadBalancerStore).stream().flatMap(region -> region.values().stream())
+                .filter(lb -> lb.getVpcId() != null && lb.getSecurityGroups() != null && !lb.getSecurityGroups().isEmpty())
+                .map(lb -> {
+                    String[] arn = lb.getLoadBalancerArn().split(":", 6);
+                    return new SecurityGroupNftCompiler.Endpoint(arn[4], arn[3], lb.getVpcId(), lb.getLoadBalancerArn(),
+                            flociAddress, flociAddress, Set.copyOf(lb.getSecurityGroups()), List.of());
+                })
+                .toList();
     }
 
     /** DNS selects the resource owner independently of a management request's account. */

@@ -26,6 +26,7 @@ import io.floci.aws.services.ec2.model.SecurityGroup;
 import io.floci.core.docker.LabelAliases;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
@@ -59,6 +60,7 @@ public class SecurityGroupFirewallManager {
     private final EmulatorConfig config;
     private final EmbeddedDnsServer embeddedDnsServer;
     private final Map<String, ProtectedEndpoint> endpoints = new HashMap<>();
+    @Inject Instance<SecurityGroupPeerSource> peerSources;
 
     @Inject
     public SecurityGroupFirewallManager(DockerClient dockerClient, ContainerBuilder containerBuilder,
@@ -459,9 +461,12 @@ public class SecurityGroupFirewallManager {
                 endpoints.remove(entry.getKey());
             }
         }
-        List<SecurityGroupNftCompiler.Endpoint> peers = endpoints.values().stream()
-                .map(ProtectedEndpoint::endpoint).toList();
         List<String> vpcResolvers = vpcResolvers();
+        List<SecurityGroupNftCompiler.Endpoint> peers = new ArrayList<>(endpoints.values().stream()
+                .map(ProtectedEndpoint::endpoint).toList());
+        for (String flociAddress : vpcResolvers) {
+            peerSources.forEach(source -> peers.addAll(source.securityGroupPeers(flociAddress)));
+        }
         for (ProtectedEndpoint protectedEndpoint : new ArrayList<>(endpoints.values())) {
             try {
                 String rules = SecurityGroupNftCompiler.compile(protectedEndpoint.endpoint(), peers,

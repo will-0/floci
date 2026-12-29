@@ -10,6 +10,7 @@ import io.floci.aws.services.cloudformation.model.StackResource;
 import io.floci.aws.services.cloudformation.provisioners.CfnRollback;
 import io.floci.aws.services.cloudformation.provisioners.ElbV2CfnProvisioner;
 import io.floci.aws.services.ec2.Ec2Service;
+import io.floci.aws.services.ec2.SecurityGroupNftCompiler;
 import io.floci.aws.services.ec2.model.Subnet;
 import io.floci.aws.services.elbv2.model.Action;
 import io.floci.aws.services.elbv2.model.AvailabilityZone;
@@ -48,6 +49,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -129,6 +131,20 @@ class ElbV2ServiceTest {
         service.regionResolver = new RegionResolver(REGION, "000000000000");
         service.ec2Service = ec2Service;
         stubAlbSubnets(ec2Service);
+    }
+
+    @Test
+    void aLoadBalancerIsASecurityGroupPeerAtFlocisAddress() {
+        LoadBalancer lb = service.createLoadBalancer(REGION, "peer", "internet-facing", "application", "ipv4",
+                ALB_SUBNETS, List.of("sg-lb"), Map.of());
+
+        List<SecurityGroupNftCompiler.Endpoint> peers = service.securityGroupPeers("172.18.0.2");
+
+        assertEquals(1, peers.size());
+        SecurityGroupNftCompiler.Endpoint peer = peers.getFirst();
+        assertEquals(List.of("000000000000", REGION, lb.getVpcId(), "172.18.0.2", "172.18.0.2", Set.of("sg-lb")),
+                List.of(peer.accountId(), peer.region(), peer.vpcId(), peer.logicalAddress(), peer.transportAddress(),
+                        peer.groupIds()));
     }
 
     @Test
