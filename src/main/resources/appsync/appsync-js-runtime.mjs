@@ -985,6 +985,51 @@ async function evaluate(body) {
   }
 }
 
+// ── CloudFront Functions ─────────────────────────────────────────────────────
+// CloudFront distributions run their viewer-request functions here too: the same native-image
+// constraint applies, and the cloudfront-js runtimes are plain JavaScript that Node runs as is once
+// their module imports are bound. A function is a script that declares handler(event), so it is
+// compiled once per distinct source and run with the request's stores bound to cf.kvs().
+//
+//   POST /cloudfront-function <- {"code","event","stores":{"<kvs arn>":{"<key>":"<value>"}}}
+//                             -> {"ok":true,"result":<request or response>,"originId":<id or null>}
+const cloudFrontFunctions = new Map();
+const cloudFrontModules = { crypto, querystring: (await import('node:querystring')).default, buffer: await import('node:buffer') };
+
+const compileCloudFrontFunction = (code) => {
+  const source = code.replace(/^\s*import\s+(\w+|\{[^}]*\})\s+from\s+['"]([\w:]+)['"]\s*;?/gm,
+    (_, binding, name) => `const ${binding.replace(/\s+as\s+/g, ': ')} = require(${JSON.stringify(name)});`);
+  return new Function('require', `${source}\n;return handler;`);
+};
+
+const keyValueStore = (arn, items = {}) => ({
+  async get(key, options = {}) {
+    if (!Object.hasOwn(items, key)) throw new Error(`The key ${key} does not exist in ${arn}`);
+    const value = items[key];
+    if (options.format === 'json') return JSON.parse(value);
+    return options.format === 'bytes' ? Buffer.from(value) : value;
+  },
+  async exists(key) { return Object.hasOwn(items, key); },
+  async meta() { return { keyCount: Object.keys(items).length }; },
+});
+
+const evaluateCloudFrontFunction = async ({ code, event, stores = {} }) => {
+  if (!cloudFrontFunctions.has(code)) cloudFrontFunctions.set(code, compileCloudFrontFunction(code));
+  let originId = null;
+  const [associated] = Object.keys(stores);
+  const cf = {
+    kvs: (id = associated) => keyValueStore(id, stores[Object.keys(stores).find((arn) => arn === id || arn.endsWith('/' + id))]),
+    selectRequestOriginById: (id) => { originId = id; },
+  };
+  const modules = { ...cloudFrontModules, cloudfront: cf };
+  const require = (name) => {
+    if (!modules[name]) throw new Error(`CloudFront Functions cannot import ${name}`);
+    return modules[name];
+  };
+  const handler = cloudFrontFunctions.get(code)(require);
+  return { ok: true, result: await handler(event), originId };
+};
+
 // Evaluations run one at a time. util.appendError collects into a module-level array and
 // util.authType reads a global, so two evaluations interleaving at an await inside an async
 // resolver would mix one's errors and auth type into the other. Serialising costs nothing here (handlers
@@ -1028,6 +1073,10 @@ http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && req.url === '/health') {
       send(res, 200, { ok: true, runtime: process.version });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/cloudfront-function') {
+      send(res, 200, await evaluateCloudFrontFunction(JSON.parse(await readBody(req))));
       return;
     }
     if (req.method === 'POST' && req.url === '/evaluate') {

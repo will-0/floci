@@ -63,6 +63,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -146,6 +147,7 @@ public class CloudFrontServingController {
     private final IamEnforcementFilter iamEnforcementFilter;
     private final CloudFrontOriginHttpClient httpClient;
     private final CloudFrontOriginHttpClient flociClient = CloudFrontOriginHttpClient.toFloci();
+    @Inject CloudFrontFunctionRunner functionRunner;
 
     @Inject
     public CloudFrontServingController(CloudFrontService service, S3Service s3Service,
@@ -366,9 +368,25 @@ public class CloudFrontServingController {
             }
         }
 
+        CloudFrontFunctionRunner.Result function;
+        try {
+            function = functionRunner.viewerRequest(dist, normalized, rawViewerPath, method, viewerHost,
+                    currentVertxRequest.getCurrent().request());
+        } catch (RuntimeException e) {
+            LOG.warnv("Viewer-request function of distribution {0} failed: {1}", dist.getId(), e.getMessage());
+            return textError(503, "The CloudFront function failed.");
+        }
+        if (function != null && function.isResponse()) {
+            return functionResponse(function.value(), includeBody);
+        }
+        if (function != null && function.value().get("uri") instanceof String uri) {
+            rawViewerPath = uri;
+            decodedViewerPath = decodedViewerPath(uri);
+        }
         OriginResponse origin = route(dist, normalized, rawViewerPath, decodedViewerPath,
                 viewerScheme, viewerAuthorization, method, viewerOrigin,
-                accessControlRequestMethod, accessControlRequestHeaders, viewerBody);
+                accessControlRequestMethod, accessControlRequestHeaders, viewerBody,
+                function == null ? null : function.originId());
 
         if (origin.status() >= 400) {
             Response fallback;
@@ -384,6 +402,24 @@ public class CloudFrontServingController {
             }
         }
         return toResponse(origin, includeBody, directives);
+    }
+
+    /** The response a viewer-request function generated, which CloudFront returns without the origin. */
+    @SuppressWarnings("unchecked")
+    private Response functionResponse(Map<String, Object> value, boolean includeBody) {
+        Response.ResponseBuilder response = Response.status(Integer.parseInt(value.get("statusCode").toString()));
+        ((Map<String, Map<String, Object>>) value.getOrDefault("headers", Map.of()))
+                .forEach((name, field) -> response.header(name, field.get("value")));
+        ((Map<String, Map<String, Object>>) value.getOrDefault("cookies", Map.of())).forEach((name, field) ->
+                response.header("Set-Cookie", name + "=" + field.get("value")
+                        + (field.get("attributes") instanceof String attributes ? "; " + attributes : "")));
+        if (includeBody && value.get("body") != null) {
+            Object body = value.get("body");
+            response.entity(body instanceof Map<?, ?> encoded && "base64".equals(encoded.get("encoding"))
+                    ? Base64.getDecoder().decode(encoded.get("data").toString())
+                    : body instanceof Map<?, ?> plain ? plain.get("data") : body);
+        }
+        return response.build();
     }
 
     /** Resolves the response-headers policy for a behavior into the headers it contributes, if any. */
@@ -515,9 +551,10 @@ public class CloudFrontServingController {
                                  String method, String viewerOrigin,
                                  String accessControlRequestMethod,
                                  String accessControlRequestHeaders,
-                                 ViewerBody viewerBody) {
+                                 ViewerBody viewerBody, String selectedOriginId) {
         DistributionConfig config = distribution.getConfig();
-        String originId = CloudFrontRequestRouter.matchTargetOriginId(config, normalized);
+        String originId = selectedOriginId != null ? selectedOriginId
+                : CloudFrontRequestRouter.matchTargetOriginId(config, normalized);
         Origin origin = CloudFrontRequestRouter.findOrigin(config, originId);
         if (origin == null) {
             return OriginResponse.error(502, "No origin matched the request.");

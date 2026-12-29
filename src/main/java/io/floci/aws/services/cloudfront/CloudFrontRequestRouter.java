@@ -151,6 +151,30 @@ public final class CloudFrontRequestRouter {
     }
 
     /**
+     * Returns the ARN of the CloudFront function that the cache behavior serving a normalized path
+     * runs at {@code eventType}, with the same resolution as {@link #matchTargetOriginId}, or
+     * {@code null} when that behavior associates none.
+     */
+    public static String matchFunctionArn(DistributionConfig config, String normalizedPath, String eventType) {
+        List<Map<String, String>> associations = null;
+        boolean matched = false;
+        for (CacheBehavior behavior : config.getCacheBehaviors() == null ? List.<CacheBehavior>of() : config.getCacheBehaviors()) {
+            if (pathPatternMatches(behavior.getPathPattern(), normalizedPath)) {
+                associations = behavior.getFunctionAssociations();
+                matched = true;
+                break;
+            }
+        }
+        if (!matched && config.getDefaultCacheBehavior() != null) {
+            associations = config.getDefaultCacheBehavior().getFunctionAssociations();
+        }
+        return associations == null ? null : associations.stream()
+                .filter(association -> eventType.equals(association.get("EventType")))
+                .map(association -> association.get("FunctionARN"))
+                .findFirst().orElse(null);
+    }
+
+    /**
      * Returns the viewer HTTP methods accepted by the cache behavior that serves a normalized path.
      * Legacy persisted configurations without an explicit list retain CloudFront's minimum
      * GET/HEAD behavior.

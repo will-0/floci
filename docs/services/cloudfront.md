@@ -815,8 +815,11 @@ and described through the CloudFront control plane, and its keys are managed thr
 - A function can name at most one store in `FunctionConfig.KeyValueStoreAssociations`, and only with the
   `cloudfront-js-2.0` runtime. The store has to exist (`EntityNotFound`), and a store that a function
   uses cannot be deleted (`CannotDeleteEntityWhileInUse`).
-- Floci does not run CloudFront Functions. A function that reads the store with `cf.kvs()` is stored and
-  associated, but nothing executes it, so the store is useful for testing the code that writes it.
+- A cache behavior's `viewer-request` function runs on every request it serves, at its `LIVE` stage, in the
+  Node sidecar that runs AppSync's JavaScript resolvers (`FLOCI_SERVICES_APPSYNC_JS_RUNTIME_*`). Its
+  `cf.kvs()` reads the associated store as it stands, `cf.selectRequestOriginById` picks the origin, a
+  returned request's `uri` is what the origin is asked for, and a returned response goes to the viewer
+  without the origin. A function that throws is a 503. `viewer-response` functions are not run.
 
 ## Configuration
 
@@ -1006,8 +1009,8 @@ signatures must still return 403. Verify those cases through the proxy after con
 - VPC origins, Anycast IP lists
 - Importing keys into a key value store from S3: `CreateKeyValueStore` with an `ImportSource` is rejected with
   `InvalidArgument`
-- Running CloudFront Functions, so the key value store can only be read and written through its API, not
-  from a function with `cf.kvs()`
+- Running `viewer-response` CloudFront Functions, and applying the headers, cookies or query string a
+  `viewer-request` function changes on the request it returns (its `uri` is applied)
 - Running Lambda@Edge functions: a `LambdaFunctionAssociations` entry is validated and stored, and a
   request is served without invoking it
 - CloudFormation provisioning of `AWS::CloudFront::KeyValueStore`, and `KeyValueStoreAssociations` on

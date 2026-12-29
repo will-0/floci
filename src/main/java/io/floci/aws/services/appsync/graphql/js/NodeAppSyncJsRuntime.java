@@ -131,6 +131,15 @@ public class NodeAppSyncJsRuntime implements AppSyncJsRuntime, ContainerTeardown
         return toEvaluation(response);
     }
 
+    /**
+     * Runs a CloudFront function in the same sidecar: Node serves the cloudfront-js runtimes as
+     * well, so CloudFront needs no second container. The answer is the server's JSON as is.
+     */
+    public JsonNode evaluateCloudFrontFunction(Map<String, Object> body) {
+        ensureStarted();
+        return post("/cloudfront-function", body);
+    }
+
     /** Starts, or adopts, the sidecar. Idempotent; a failed start is retried by the next call. */
     synchronized void ensureStarted() {
         if (started && baseUrl != null) {
