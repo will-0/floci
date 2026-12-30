@@ -7,6 +7,7 @@ import io.floci.aws.services.ecs.model.AwsVpcConfiguration;
 import io.floci.aws.services.ecs.model.ContainerDefinition;
 import io.floci.aws.services.ecs.model.EcsServiceModel;
 import io.floci.aws.services.ecs.model.EcsTask;
+import io.floci.aws.services.ecs.model.HealthCheck;
 import io.floci.aws.services.ecs.model.LaunchType;
 import io.floci.aws.services.ecs.model.NetworkConfiguration;
 import io.floci.aws.services.ecs.model.NetworkMode;
@@ -70,6 +71,33 @@ class EcsServiceAwaitStableTest {
         assertEquals(2, described.getRunningCount(), "DescribeServices reports the tasks the wait waited for");
         assertEquals(2, service.deploymentsFor(described).getFirst().getRunningCount());
         assertEquals(2, runningTasks(service).size());
+    }
+
+    @Test
+    void awaitServiceStable_healthCheckedTask_waitsUntilItIsHealthy() {
+        EcsContainerManager containerManager = dockerContainerManager(task -> { });
+        when(containerManager.ecsHealthStatus(anyString())).thenReturn("UNKNOWN");
+        EcsService service = dockerModeService(containerManager);
+        service.createCluster("health-cluster", REGION);
+        ContainerDefinition container = new ContainerDefinition();
+        container.setName("app");
+        container.setImage("app:1");
+        container.setEssential(true);
+        container.setHealthCheck(new HealthCheck(List.of("CMD", "true"), 5, 2, 3, 0));
+        service.registerTaskDefinition("health-fam", List.of(container), null, null, null,
+                null, null, List.of(), REGION);
+        EcsServiceModel svc = service.createService("health-cluster", "health-svc", "health-fam", 1,
+                LaunchType.FARGATE, List.of(), null, REGION);
+
+        assertThrows(AwsException.class, () -> service.awaitServiceStable(svc, Duration.ofMillis(500)));
+        EcsServiceModel starting = describe(service, "health-cluster", "health-svc");
+        assertEquals(1, service.deploymentsFor(starting).getFirst().getRunningCount());
+        assertEquals("IN_PROGRESS", service.deploymentsFor(starting).getFirst().getRolloutState());
+
+        when(containerManager.ecsHealthStatus(anyString())).thenReturn("HEALTHY");
+        service.awaitServiceStable(svc, GENEROUS);
+        assertEquals("COMPLETED", service.deploymentsFor(describe(service, "health-cluster", "health-svc"))
+                .getFirst().getRolloutState());
     }
 
     @Test

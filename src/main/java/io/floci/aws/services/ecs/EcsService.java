@@ -710,17 +710,13 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
         }
         String currentDeploymentId = deploymentId(svc);
         String taskDefinitionArn = resolvedTaskDefinitionArn(svc, serviceRegion(svc));
-        long current = 0;
         for (EcsTask task : tasks.values()) {
-            if (!ownedBy(task, svc, cluster) || !TaskStatus.RUNNING.name().equals(task.getLastStatus())) {
-                continue;
-            }
-            if (isStaleForDeployment(task, currentDeploymentId, taskDefinitionArn)) {
+            if (ownedBy(task, svc, cluster) && TaskStatus.RUNNING.name().equals(task.getLastStatus())
+                    && isStaleForDeployment(task, currentDeploymentId, taskDefinitionArn)) {
                 return false;
             }
-            current++;
         }
-        return current == svc.getDesiredCount();
+        return runningOnCurrentDeployment(svc) == svc.getDesiredCount();
     }
 
     /**
@@ -5091,8 +5087,8 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
         String deploymentId = deploymentId(svc);
         // This deployment's own tasks: counting the ones still draining from the previous
         // deployment would report a task-definition change COMPLETED as soon as it was made.
-        long running = runningOnCurrentDeployment(svc);
-        boolean converged = running >= svc.getDesiredCount() && !hasProtectedStaleTask(svc);
+        long running = runningOnCurrentDeployment(svc, false);
+        boolean converged = runningOnCurrentDeployment(svc) >= svc.getDesiredCount() && !hasProtectedStaleTask(svc);
         boolean rollbackPending = latestServiceDeployment(svc.getServiceArn(), candidate ->
                 DEPLOYMENT_STATUS_ROLLBACK_IN_PROGRESS.equals(candidate.getStatus())) != null;
         ServiceDeployment record = lockedCopyOf(deploymentRecordOf(svc));
@@ -5206,21 +5202,34 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
     }
 
     /**
-     * How many of the service's RUNNING tasks belong to the deployment it is currently on.
-     * Not {@code svc.getRunningCount()}, which also counts tasks still draining from the
-     * previous deployment.
+     * How many of the service's RUNNING tasks belong to the deployment it is currently on and
+     * count toward its steady state. Not {@code svc.getRunningCount()}, which also counts tasks
+     * still draining from the previous deployment.
      */
     private long runningOnCurrentDeployment(EcsServiceModel svc) {
+        return runningOnCurrentDeployment(svc, true);
+    }
+
+    /**
+     * As {@link #runningOnCurrentDeployment(EcsServiceModel)}; {@code healthy} counts, as AWS
+     * does for steady state, a task whose containers declare a health check only once it is
+     * HEALTHY.
+     */
+    private long runningOnCurrentDeployment(EcsServiceModel svc, boolean healthy) {
         EcsCluster cluster = resolveClusterByArn(svc.getClusterArn());
         if (cluster == null) {
             return 0;
         }
         String currentDeploymentId = deploymentId(svc);
         String taskDefinitionArn = resolvedTaskDefinitionArn(svc, serviceRegion(svc));
+        TaskDefinition definition = healthy ? findTaskDefinition(taskDefinitionArn, serviceRegion(svc)) : null;
+        boolean probed = definition != null && definition.getContainerDefinitions() != null
+                && definition.getContainerDefinitions().stream().anyMatch(c -> c.getHealthCheck() != null);
         return tasks.values().stream()
                 .filter(t -> ownedBy(t, svc, cluster))
                 .filter(t -> TaskStatus.RUNNING.name().equals(t.getLastStatus()))
                 .filter(t -> !isStaleForDeployment(t, currentDeploymentId, taskDefinitionArn))
+                .filter(t -> !probed || HEALTH_STATUS_HEALTHY.equals(t.getHealthStatus()))
                 .count();
     }
 
