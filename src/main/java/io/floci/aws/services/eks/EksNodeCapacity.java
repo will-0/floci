@@ -24,9 +24,10 @@ final class EksNodeCapacity {
             args.add("--kubelet-arg=kube-reserved=cpu=" + kubeCpuMilli + "m,memory="
                     + kubeMemoryMib + "Mi");
             // A node's disk is the Docker host's, which every node and container shares, so its free space says
-            // nothing of the node's own use: as kind does, no node is evicted from for it.
+            // nothing of the node's own use: as kind does, no node is evicted from for it, nor loses its images.
             args.add("--kubelet-arg=eviction-hard=memory.available<" + evictionMemoryMib
                     + "Mi,nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%");
+            args.add("--kubelet-arg=image-gc-high-threshold=100");
         }
     }
 

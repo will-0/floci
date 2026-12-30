@@ -72,6 +72,7 @@ class EksNodeCapacityTest {
                 + "m,memory=" + limits.kubeMemoryMib() + "Mi"));
         assertTrue(args.contains("--kubelet-arg=eviction-hard=memory.available<"
                 + limits.evictionMemoryMib() + "Mi,nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%"));
+        assertTrue(args.contains("--kubelet-arg=image-gc-high-threshold=100"));
     }
 
     @Test
