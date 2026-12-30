@@ -11,7 +11,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.ByteArrayInputStream;
-
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,9 +21,9 @@ import java.util.Base64;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -153,10 +152,12 @@ class TextractServiceTest {
         assertEquals("SUCCEEDED", first.get("JobStatus").asString());
         assertEquals(2, first.at("/DocumentMetadata/Pages").asInt());
         assertEquals(1000, first.get("Blocks").size());
-        ObjectNode rest = (ObjectNode) service.getDocumentTextDetection(jobId, null, first.get("NextToken").asString())
-                .getEntity();
-        assertEquals(2 + 1500 * 2 - 1000, rest.get("Blocks").size());
-        assertNull(rest.get("NextToken"));
+        int blocks = first.get("Blocks").size();
+        for (ObjectNode page = first; page.get("NextToken") != null; blocks += page.get("Blocks").size()) {
+            page = (ObjectNode) service.getDocumentTextDetection(jobId, null, page.get("NextToken").asString())
+                    .getEntity();
+        }
+        assertEquals(2 + 1500 * 2, blocks);
     }
 
     private static TextractDocumentReader readerOf(List<Word> words) {

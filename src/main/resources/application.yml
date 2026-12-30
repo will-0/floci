@@ -79,7 +79,8 @@ quarkus:
       # parser reads its message bundles, Lambda Web Functions copy their
       # runtime (lambdaweb/index.mjs) into each environment, EMR writes its S3DistCp program
       # (emr/s3-dist-cp.py) into a step's container, DSQL renders its bootstrap
-      # (dsql/bootstrap.sql) for each cluster, EC2 security group enforcement builds
+      # (dsql/bootstrap.sql) for each cluster, Textract runs its OCR script
+      # (textract/textract-ocr.sh) in its helper, EC2 security group enforcement builds
       # its helper image from Dockerfiles and declared inputs under docker/, and API Gateway's Velocity
       # engine reads its default properties at runtime via
       # ClassLoader#getResourceAsStream. Quarkus's static resource analysis
@@ -99,6 +100,7 @@ quarkus:
         - emr/*.py
         - ec2/*.yaml
         - docker/**
+        - textract/*.sh
         - sagemaker/*.yaml
         - kms/*.yaml
         - bedrock/*.yaml

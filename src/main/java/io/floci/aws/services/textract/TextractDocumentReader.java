@@ -14,20 +14,24 @@ import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Reads a document's words with the {@code textract-ocr} helper: a PDF page's own text layer where it has
- * one, Tesseract for images and for pages without one. The helper runs in one container, started on the
- * first read, and each read copies the document in and runs the helper's script on it.
+ * Reads a document's words from its pixels with Tesseract, as Textract reads them: a PDF's pages are drawn
+ * first. The tools run in one helper container (Tesseract, Poppler and fonts), started on the first read;
+ * each read copies the document in and runs Floci's {@code textract/textract-ocr.sh} on it.
  */
 @ApplicationScoped
 public class TextractDocumentReader implements ContainerTeardown {
 
     static final String DEFAULT_IMAGE = "floci/textract-ocr:local";
+    private static final String SCRIPT = script();
 
     /** A word in reading order: its line is unique within its page; the box is in page fractions. */
     record Word(int page, String line, double left, double top, double width, double height,
@@ -61,8 +65,7 @@ public class TextractDocumentReader implements ContainerTeardown {
         String name = UUID.randomUUID().toString();
         RetryingTarCopier.copyBytes(docker, container, "/tmp", name, document, 0644);
         ContainerExec.Result result = ContainerExec.run(docker, container,
-                new String[] {"sh", "-c", "sh /usr/local/bin/textract-ocr \"/tmp/$0\"; status=$?; rm -f \"/tmp/$0\"; exit $status", name},
-                settings().timeoutSeconds());
+                new String[] {"sh", "-c", SCRIPT, "textract-ocr", "/tmp/" + name}, settings().timeoutSeconds());
         if (result.timedOut()) {
             throw new AwsException("ThrottlingException", "Document text detection timed out.", 400);
         }
@@ -84,6 +87,17 @@ public class TextractDocumentReader implements ContainerTeardown {
             }
         }
         return words;
+    }
+
+    private static String script() {
+        try (InputStream script = TextractDocumentReader.class.getResourceAsStream("/textract/textract-ocr.sh")) {
+            if (script == null) {
+                throw new IOException("not on the classpath");
+            }
+            return new String(script.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("Floci's textract-ocr script is missing", e);
+        }
     }
 
     static boolean supported(byte[] bytes) {
