@@ -3687,6 +3687,21 @@ public interface EmulatorConfig {
     interface TextractServiceConfig {
         @WithDefault("true")
         boolean enabled();
+
+        TextractOcrConfig ocr();
+    }
+
+    /** Reading documents' text for real, instead of the stub blocks. Env: FLOCI_SERVICES_TEXTRACT_OCR_* */
+    interface TextractOcrConfig {
+        @WithDefault("false")
+        boolean enabled();
+
+        /** Built from Floci's own recipe while it is the default; any other image must hold its script. */
+        @WithDefault("floci/textract-ocr:local")
+        String image();
+
+        @WithDefault("300")
+        int timeoutSeconds();
     }
 
     interface ComprehendServiceConfig {

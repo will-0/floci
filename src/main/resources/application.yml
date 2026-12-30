@@ -1221,6 +1221,8 @@ floci:
       enabled: true
     textract:
       enabled: true
+      ocr:
+        enabled: false   # FLOCI_SERVICES_TEXTRACT_OCR_ENABLED: read documents' text (PDF text layer, else Tesseract) in a helper container
     comprehend:
       enabled: true
     rekognition:

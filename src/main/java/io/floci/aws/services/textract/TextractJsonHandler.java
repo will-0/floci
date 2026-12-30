@@ -22,30 +22,38 @@ public class TextractJsonHandler {
     }
     /**
      * Dispatches Textract actions received via the AwsJson11Controller.
-     * The request body's Document content is not decoded — stub ignores it beyond
-     * extracting Document.S3Object as an optional mock-response lookup key (see
+     * Document.S3Object is also an optional mock-response lookup key (see
      * {@link TextractService}); a Bytes-based Document has no such key, so mock
-     * lookup is simply skipped and the default stub applies, same as always.
+     * lookup is simply skipped for it.
      */
     public Response handle(String action, JsonNode request, String region) {
         LOG.debugv("Textract action: {0}", action);
         return switch (action) {
             case "DetectDocumentText"         -> textractService.detectDocumentText(
-                    extractS3Key(request, "Document"));
+                    extractS3Key(request, "Document"), document(request));
             case "AnalyzeDocument"            -> textractService.analyzeDocument(
-                    extractS3Key(request, "Document"));
-            case "StartDocumentTextDetection" -> textractService.startDocumentTextDetection();
+                    extractS3Key(request, "Document"), document(request));
+            case "StartDocumentTextDetection" -> textractService.startDocumentTextDetection(request);
             case "GetDocumentTextDetection"   -> textractService.getDocumentTextDetection(
-                    getStringField(request, "JobId"));
-            case "StartDocumentAnalysis"      -> textractService.startDocumentAnalysis();
+                    getStringField(request, "JobId"), maxResults(request), getStringField(request, "NextToken"));
+            case "StartDocumentAnalysis"      -> textractService.startDocumentAnalysis(request);
             case "GetDocumentAnalysis"        -> textractService.getDocumentAnalysis(
-                    getStringField(request, "JobId"));
+                    getStringField(request, "JobId"), maxResults(request), getStringField(request, "NextToken"));
             default -> Response.status(400)
                     .entity(new AwsErrorResponse("UnknownOperationException",
                             "Unknown operation: Textract." + action))
                     .build();
         };
     }
+    private static JsonNode document(JsonNode request) {
+        return request == null ? null : request.get("Document");
+    }
+
+    private static Integer maxResults(JsonNode request) {
+        JsonNode value = request == null ? null : request.get("MaxResults");
+        return value != null && value.isNumber() ? value.intValue() : null;
+    }
+
     private String getStringField(JsonNode node, String field) {
         JsonNode value = node == null ? null : node.get(field);
         return (value != null && !value.isNull()) ? JsonNodes.asText(value) : null;
