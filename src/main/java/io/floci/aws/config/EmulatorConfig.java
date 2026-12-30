@@ -1235,6 +1235,10 @@ public interface EmulatorConfig {
         @WithDefault("false")
         boolean enabled();
 
+        /** Reports each scan without clamd: the EICAR test file as a threat, any other object as clean. */
+        @WithDefault("false")
+        boolean simulated();
+
         @WithDefault("clamav/clamav-debian:1.4")
         String image();
 

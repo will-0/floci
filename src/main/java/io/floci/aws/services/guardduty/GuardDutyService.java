@@ -24,7 +24,6 @@ import io.floci.aws.services.iam.ServiceLinkedRoles;
 import io.floci.core.storage.InMemoryStorage;
 import io.floci.core.storage.StorageBackend;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Event;
 import jakarta.inject.Inject;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
@@ -108,15 +107,9 @@ public class GuardDutyService implements StoredResourceArns {
     private final StorageBackend<String, PublishingDestination> destinationStore;
     private final RegionResolver regionResolver;
     private final IamService iamService;
-    private Event<MalwareProtectionPlanCreated> planCreated;
-
-    /** Fired as a Malware Protection plan is created. */
-    public record MalwareProtectionPlanCreated() {
-    }
 
     @Inject
-    public GuardDutyService(StorageFactory storageFactory, RegionResolver regionResolver, IamService iamService,
-                            Event<MalwareProtectionPlanCreated> planCreated) {
+    public GuardDutyService(StorageFactory storageFactory, RegionResolver regionResolver, IamService iamService) {
         this(storageFactory.create(
                         "guardduty",
                         "guardduty-detectors.json",
@@ -143,7 +136,6 @@ public class GuardDutyService implements StoredResourceArns {
                         new TypeReference<Map<String, PublishingDestination>>() {
                         }),
                 regionResolver, iamService);
-        this.planCreated = planCreated;
     }
 
     // Keeps the three-store arity existing fixtures construct this service with.
@@ -581,9 +573,6 @@ public class GuardDutyService implements StoredResourceArns {
         plan.setClientToken(clientToken);
         plan.setTags(tags);
         malwareProtectionPlanStore.put(storageKey(region, plan.getId()), plan);
-        if (planCreated != null) {
-            planCreated.fire(new MalwareProtectionPlanCreated());
-        }
         return plan;
     }
 
@@ -1127,12 +1116,6 @@ public class GuardDutyService implements StoredResourceArns {
             throw badRequest("adminAccountId must be a 12-digit account ID.");
         }
         return adminAccountId;
-    }
-
-    /** Whether any account has an active plan in any region. */
-    public boolean hasActivePlan() {
-        return AccountAwareStorageBackend.valuesInEveryAccount(malwareProtectionPlanStore, key -> true).stream()
-                .anyMatch(plan -> "ACTIVE".equals(plan.getStatus()));
     }
 
     /** The active plan in the current account and {@code region} that covers an object, if any. */
