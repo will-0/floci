@@ -5,10 +5,13 @@ import io.floci.aws.services.iam.model.CallerContext;
 import io.floci.aws.services.iam.model.SessionCreds;
 import io.floci.aws.services.lambda.launcher.LambdaExecutionRoleCredentials;
 import io.floci.aws.services.lambda.model.LambdaFunction;
+import io.floci.aws.testing.ManualClock;
 import io.floci.core.storage.InMemoryStorage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,6 +67,24 @@ class LambdaExecutionRoleCredentialsTest {
         assertEquals(
                 "arn:aws:sts::000000000000:assumed-role/LambdaExecutionRole/function",
                 iamService.resolveCallerArn(session.accessKeyId()).orElseThrow());
+    }
+
+    @Test
+    void aRetiredSessionKeepsWorkingUntilTheShortestStsSessionWouldHaveExpired() {
+        ManualClock clock = new ManualClock(Instant.parse("2026-12-30T09:00:00Z"));
+        IamService timed = new IamService(new InMemoryStorage<>(), new InMemoryStorage<>(), new InMemoryStorage<>(),
+                new InMemoryStorage<>(), new InMemoryStorage<>(), new InMemoryStorage<>(), new InMemoryStorage<>(),
+                new RegionResolver("us-east-1", ACCOUNT_ID), false, clock);
+        timed.createRole(ROLE_NAME, "/", EMPTY_POLICY_DOCUMENT, null, 0, null);
+        LambdaExecutionRoleCredentials retiring = new LambdaExecutionRoleCredentials(timed);
+        SessionCreds session = retiring.forFunction(function(ROLE_ARN)).orElseThrow();
+
+        retiring.retire(ACCOUNT_ID, session.accessKeyId());
+        clock.advance(LambdaExecutionRoleCredentials.RETIRED_SESSION_LIFETIME.minusSeconds(1));
+        assertNotNull(timed.resolveCallerContext(session.accessKeyId()));
+
+        clock.advance(Duration.ofSeconds(1));
+        assertEquals(Optional.empty(), timed.resolveAccountId(session.accessKeyId()));
     }
 
     @Test

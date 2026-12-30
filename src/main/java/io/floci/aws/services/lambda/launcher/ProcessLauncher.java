@@ -185,7 +185,7 @@ public class ProcessLauncher implements LambdaRuntimeLauncher {
         server.quiesce();
         Process process = processes.remove(handle.getContainerId());
         boolean processGone = process == null || destroy(process);
-        executionRoleCredentials.unregister(handle.getExecutionRoleSessionAccountId(),
+        executionRoleCredentials.retire(handle.getExecutionRoleSessionAccountId(),
                 handle.getExecutionRoleAccessKeyId());
         try {
             server.close().get(5, TimeUnit.SECONDS);

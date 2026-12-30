@@ -6764,6 +6764,25 @@ public class IamService implements SessionAccountLookup, ResourceProvider {
     }
 
     /**
+     * Ends a session {@code lifetime} from now rather than at once, as credentials AWS issued stay valid until they
+     * expire whatever became of the workload they were issued to. The sweep removes it once it has expired.
+     */
+    public void expireSessionAfter(String accountId, String sessionAccessKeyId, Duration lifetime) {
+        if (sessionAccessKeyId == null || sessionAccessKeyId.isBlank()) {
+            return;
+        }
+        String account = accountId == null || accountId.isBlank() ? null : accountId;
+        AccountAwareStorageBackend.getInAccount(sessions, account, sessionAccessKeyId).ifPresent(session -> {
+            session.setExpiration(clock.instant().plus(lifetime));
+            if (account != null && sessions instanceof AccountAwareStorageBackend<SessionCredential> aware) {
+                aware.putForAccount(account, sessionAccessKeyId, session);
+            } else {
+                sessions.put(sessionAccessKeyId, session);
+            }
+        });
+    }
+
+    /**
      * Removes persisted Lambda-owned sessions left behind by a previous process. No Lambda
      * containers survive a Floci restart, so every marked session is orphaned at startup.
      */

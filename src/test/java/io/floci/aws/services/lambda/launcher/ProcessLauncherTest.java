@@ -211,7 +211,7 @@ class ProcessLauncherTest {
 
         assertThat(env).contains("AWS_ACCESS_KEY_ID=ASIAEXAMPLE");
         assertThat(env).noneMatch(line -> line.endsWith("=user"));
-        verify(roleCredentials).unregister(ACCOUNT, "ASIAEXAMPLE");
+        verify(roleCredentials).retire(ACCOUNT, "ASIAEXAMPLE");
     }
 
     @Test

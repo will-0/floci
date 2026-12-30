@@ -1722,7 +1722,7 @@ class ContainerLauncherTest {
     }
 
     @Test
-    void stopUnregistersExecutionRoleSession() throws Exception {
+    void stopRetiresExecutionRoleSession() throws Exception {
         Path codePath = Files.createDirectory(tempDir.resolve("role-session-stop"));
         LambdaFunction fn = new LambdaFunction();
         fn.setFunctionName("role-session-stop-fn");
@@ -1736,7 +1736,7 @@ class ContainerLauncherTest {
         ContainerHandle handle = launcher.launch(fn);
         launcher.stop(handle);
 
-        verify(executionRoleCredentials).unregister("222233334444", "ASIASTOPSESSION");
+        verify(executionRoleCredentials).retire("222233334444", "ASIASTOPSESSION");
     }
 
     @ParameterizedTest
@@ -1763,7 +1763,7 @@ class ContainerLauncherTest {
         verify(runtimeApiServer).quiesce();
         verify(runtimeApiServer, never()).close();
         verify(runtimeApiServerFactory, never()).release(runtimeApiServer);
-        verify(executionRoleCredentials).unregister("222233334444", "ASIARETRYSESSION");
+        verify(executionRoleCredentials).retire("222233334444", "ASIARETRYSESSION");
 
         launcher.stop(handle);
 
@@ -1771,10 +1771,10 @@ class ContainerLauncherTest {
                 executionRoleCredentials);
         order.verify(runtimeApiServer).quiesce();
         order.verify(lifecycleManager).stopAndRemoveStrict("container-123", null, timeout);
-        order.verify(executionRoleCredentials).unregister("222233334444", "ASIARETRYSESSION");
+        order.verify(executionRoleCredentials).retire("222233334444", "ASIARETRYSESSION");
         order.verify(runtimeApiServer).quiesce();
         order.verify(lifecycleManager).stopAndRemoveStrict("container-123", null, timeout);
-        order.verify(executionRoleCredentials).unregister("222233334444", "ASIARETRYSESSION");
+        order.verify(executionRoleCredentials).retire("222233334444", "ASIARETRYSESSION");
         order.verify(runtimeApiServer).close();
         order.verify(runtimeApiServerFactory).release(runtimeApiServer);
     }
@@ -1975,7 +1975,7 @@ class ContainerLauncherTest {
 
         launcher.stop(handle);
 
-        verify(executionRoleCredentials).unregister("222233334444", "ASIAVERSIONSESSION");
+        verify(executionRoleCredentials).retire("222233334444", "ASIAVERSIONSESSION");
     }
 
     @Test

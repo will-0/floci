@@ -9,6 +9,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Optional;
 
 /** Mints and revokes the IAM sessions used by Lambda execution environments. */
@@ -24,6 +25,9 @@ public class LambdaExecutionRoleCredentials {
      * minted from a CSPRNG rather than a predictable generator.
      */
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    /** The shortest session STS issues. */
+    public static final Duration RETIRED_SESSION_LIFETIME = Duration.ofMinutes(15);
 
     private final IamService iamService;
 
@@ -123,6 +127,14 @@ public class LambdaExecutionRoleCredentials {
 
     public void unregister(String accountId, String accessKeyId) {
         iamService.unregisterSession(accountId, accessKeyId);
+    }
+
+    /**
+     * Ends the session of an execution environment that has stopped. What it signed, such as a presigned URL,
+     * keeps working for {@link #RETIRED_SESSION_LIFETIME}, which even AWS's shortest STS session outlasts.
+     */
+    public void retire(String accountId, String accessKeyId) {
+        iamService.expireSessionAfter(accountId, accessKeyId, RETIRED_SESSION_LIFETIME);
     }
 
     private static String random(String characters, int length) {

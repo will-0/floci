@@ -718,7 +718,7 @@ public class ContainerLauncher implements LambdaRuntimeLauncher, SecurityGroupPe
             lifecycleManager.stopAndRemoveStrict(handle.getContainerId(), handle.getLogStream(),
                     stopTimeoutSeconds);
         } finally {
-            executionRoleCredentials.unregister(
+            executionRoleCredentials.retire(
                     handle.getExecutionRoleSessionAccountId(), handle.getExecutionRoleAccessKeyId());
         }
         // Only once the container is gone: a failed removal is retried, and until then Docker
