@@ -136,12 +136,31 @@ final class EksNodeGroupNodes {
                 .withLabelFilter(Map.of(CLUSTER_LABEL, manager.clusterResourceName(cluster))).exec();
     }
 
-    /** What the agent of {@code node} is started with: the server it joins, its image and its node's settings. */
+    /** What the agent of {@code node} is started with: its image, entrypoint and arguments. */
     private String spec(Cluster cluster, Node node) {
-        Nodegroup group = node.group();
-        return Integer.toHexString(Objects.hash(cluster.getInternalEndpoint(), manager.resolveClusterImage(cluster),
-                node.subnetId(), node.zone(), group.getLabels(), group.getTaints(), group.getInstanceTypes(),
-                cluster.getNodePrivateIp() != null));
+        return Integer.toHexString(Objects.hash(manager.resolveClusterImage(cluster), EksClusterManager.RSHARE_ENTRYPOINT,
+                args(cluster, node), cluster.getNodePrivateIp() != null));
+    }
+
+    /** The agent's arguments but its address: the server it joins and its node's name, labels, taints and size. */
+    private List<String> args(Cluster cluster, Node node) {
+        List<String> args = new ArrayList<>(List.of("agent", "--server", cluster.getInternalEndpoint(),
+                "--node-name", node.name(),
+                "--kubelet-arg=provider-id=aws:///" + node.zone() + "/" + node.instanceId()));
+        String labels = manager.buildNodeLabels(cluster, node.group(), node.zone(), manager.clusterRegion(cluster));
+        if (labels != null) {
+            args.add("--kubelet-arg=node-labels=" + labels);
+        }
+        String taints = manager.buildRegisterWithTaints(node.group());
+        if (taints != null && !taints.isBlank()) {
+            args.add("--kubelet-arg=register-with-taints=" + taints);
+        }
+        manager.nodeGroupCapacity(cluster, node.group()).ifPresent(limits -> limits.addKubeletArgs(args));
+        args.addAll(manager.hostKubeletArgs(cluster.getVersion()));
+        if (manager.podResolvConf(List.of()) != null) {
+            args.add("--resolv-conf=" + EksClusterManager.POD_RESOLV_CONF_PATH);
+        }
+        return args;
     }
 
     private String serverToken(String server) {
@@ -154,30 +173,14 @@ final class EksNodeGroupNodes {
     }
 
     private void start(Cluster cluster, Node node, String name, String token, String spec, Container previous) {
-        String region = manager.clusterRegion(cluster);
         // A node in its group's subnet, as the cluster's own is in the cluster's, keeps its address when replaced.
         Optional<String> address = cluster.getNodePrivateIp() == null || node.subnetId() == null
                 ? Optional.empty()
                 : manager.leaseNodeAddress(cluster, node.subnetId(),
                         previous == null ? null : previous.getLabels().get(ADDRESS_LABEL));
-        List<String> args = new ArrayList<>(List.of("agent", "--server", cluster.getInternalEndpoint(),
-                "--node-name", node.name(),
-                "--kubelet-arg=provider-id=aws:///" + node.zone() + "/" + node.instanceId()));
-        String labels = manager.buildNodeLabels(cluster, node.group(), node.zone(), region);
-        if (labels != null) {
-            args.add("--kubelet-arg=node-labels=" + labels);
-        }
-        String taints = manager.buildRegisterWithTaints(node.group());
-        if (taints != null && !taints.isBlank()) {
-            args.add("--kubelet-arg=register-with-taints=" + taints);
-        }
+        List<String> args = args(cluster, node);
         address.ifPresent(ip -> args.add("--node-ip=" + ip));
-        manager.nodeGroupCapacity(cluster, node.group()).ifPresent(limits -> limits.addKubeletArgs(args));
-        args.addAll(manager.hostKubeletArgs(cluster.getVersion()));
         String resolvConf = manager.podResolvConf(List.of());
-        if (resolvConf != null) {
-            args.add("--resolv-conf=" + EksClusterManager.POD_RESOLV_CONF_PATH);
-        }
 
         Map<String, String> containerLabels = new LinkedHashMap<>();
         containerLabels.put(CLUSTER_LABEL, manager.clusterResourceName(cluster));

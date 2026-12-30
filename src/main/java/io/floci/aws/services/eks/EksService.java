@@ -338,7 +338,9 @@ public class EksService implements TagHandler, ResourceProvider, Ec2InstanceLaun
             }
             try {
                 LOG.infov("Restoring k3s container for persisted EKS cluster {0}", cluster.getName());
-                cluster.setStatus(ClusterStatus.CREATING);
+                // An ACTIVE cluster stays ACTIVE while its node comes back, as an EKS cluster does through a control
+                // plane restart, and the readiness poller sets the node up again as it does a replaced one.
+                cluster.setFinalizePending(cluster.getStatus() == ClusterStatus.ACTIVE);
                 cluster.setPodCidr(EksClusterManager.DEFAULT_POD_CIDR);
                 if (cluster.getNodeInstanceType() == null) {
                     firstNodeGroup(clusterKey(cluster), entry.accountId()).ifPresent(group ->
