@@ -109,6 +109,8 @@ public class EcsContainerManager implements DnsClientVpcSource {
             + " (FLOCI_SERVICES_ECS_ALLOW_PRIVILEGED_CONTAINERS) to be enabled.";
     /** The label naming the Floci process that created a container, set by {@link #ownerLabels()}. */
     public static final String RUN_LABEL = ContainerStorageHelper.ECS_RUN_LABEL;
+    /** A task tag {@code floci:mount:<container>} = {@code <host path>:<container path>} mounts that folder, read-only. */
+    public static final String MOUNT_TAG_PREFIX = "floci:mount:";
 
     /** EC2 error codes the task ENI path can raise, none of which RunTask declares. */
     private static final Set<String> EC2_NETWORK_LOOKUP_FAILURES =
@@ -618,6 +620,19 @@ public class EcsContainerManager implements DnsClientVpcSource {
                                     mp.sourceVolume(), def.getName());
                         }
                     }
+                }
+
+                String codeMount = task.getTags() == null ? null : task.getTags().get(MOUNT_TAG_PREFIX + def.getName());
+                if (codeMount != null) {
+                    // A Floci tag, not a task-definition volume: runs the image on code from the
+                    // host, Fargate included, under the same host-volume policy.
+                    String[] paths = codeMount.split(":", 2);
+                    if (paths.length != 2 || !paths[1].startsWith("/")) {
+                        throw new AwsException("InvalidParameterException", MOUNT_TAG_PREFIX + def.getName()
+                                + " must be <host path>:<container path>, got: " + codeMount, 400);
+                    }
+                    hostVolumePolicy.validate(paths[0], MOUNT_TAG_PREFIX + def.getName());
+                    specBuilder.withReadOnlyBind(paths[0], paths[1]);
                 }
 
                 if (def.getVolumesFrom() != null) {

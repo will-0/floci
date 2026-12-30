@@ -851,6 +851,24 @@ class EcsFargateEdgeCaseIntegrationTest {
                 "another service's ARN must not select this service's task");
     }
 
+    @Test
+    void aServiceHandsItsTasksOnlyItsFlociMountTagsWithoutPropagating() {
+        String family = seed("edge-mount-service");
+        call("CreateService", "{\"cluster\":\"" + CLUSTER + "\",\"serviceName\":\"edge-mount-svc\","
+                + "\"taskDefinition\":\"" + family + "\",\"desiredCount\":1,\"launchType\":\"FARGATE\"," + NETWORK
+                + ",\"tags\":[{\"key\":\"owner\",\"value\":\"platform\"},"
+                + "{\"key\":\"floci:mount:app\",\"value\":\"/host/dist:/app\"}]}", 200);
+
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
+                .until(() -> listTaskArns("edge-mount-svc").size() == 1);
+        call("DescribeTasks", "{\"cluster\":\"" + CLUSTER + "\",\"tasks\":[\""
+                + listTaskArns("edge-mount-svc").getFirst() + "\"],\"include\":[\"TAGS\"]}", 200)
+                .then()
+                .body("tasks[0].tags.size()", equalTo(1))
+                .body("tasks[0].tags[0].key", equalTo("floci:mount:app"))
+                .body("tasks[0].tags[0].value", equalTo("/host/dist:/app"));
+    }
+
     private static List<String> listTaskArns(String serviceName) {
         return call("ListTasks", "{\"cluster\":\"" + CLUSTER + "\",\"serviceName\":\"" + serviceName
                 + "\"}", 200).jsonPath().getList("taskArns");

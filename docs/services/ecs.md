@@ -1196,6 +1196,21 @@ An EC2 task definition may contain `privileged: true`, but in Docker mode `RunTa
 
 A rejected `sourcePath` or device `hostPath` fails `RegisterTaskDefinition` with `InvalidParameterException`; a rejection caught again at `RunTask` time (e.g. a task definition registered before this policy existed) stops the task with that message as its `stoppedReason`. Named Docker volumes, EFS volumes, and host volumes with no `sourcePath` (ephemeral storage shared within a task) are unaffected by these checks.
 
+### Running code from the host
+
+To run a container on code from the host instead of its image's, such as while developing it, tag the
+task `floci:mount:<container name>` with `<host path>:<container path>`: Floci mounts that folder,
+read-only, over the container path, Fargate tasks included. A service hands its own `floci:mount:` tags
+to each task it starts, whatever its `propagateTags`, so tag the service, then stop its tasks to start
+them on the code as it is now. The host path goes through the host volume checks above, so it must sit
+under `FLOCI_SERVICES_ECS_HOST_VOLUME_ROOTS`.
+
+```bash
+aws ecs tag-resource --resource-arn "$SERVICE_ARN" \
+  --tags key=floci:mount:app,value="$PWD/dist:/app"
+aws ecs stop-task --cluster my-cluster --task "$TASK_ARN"
+```
+
 ### EFS volume ownership
 
 A task's `efsVolumeConfiguration` volumes are backed by shared local Docker volumes (Floci cannot mount a real EFS file system). When `authorizationConfig.accessPointId` identifies an access point stored by the EFS service in the task's region, Floci initialises the volume root using that access point's `RootDirectory.CreationInfo` (`OwnerUid`, `OwnerGid`, and `Permissions`). Its `PosixUser` adds the access point's GID and secondary GIDs to the mounting container as supplementary groups, preserving the container's own user. Access points with different settings initialise their own isolated volumes without requiring environment variables.

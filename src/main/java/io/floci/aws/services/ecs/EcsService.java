@@ -2027,9 +2027,12 @@ public class EcsService implements ContainerTeardown, ResourceProvider, Resettab
         } else {
             request.setLaunchType(placement.launchType());
         }
-        if (EcsService.PROPAGATE_TAGS_SERVICE.equals(svc.getPropagateTags())) {
-            request.setTags(svc.getTags());
+        Map<String, String> tags = new LinkedHashMap<>(svc.getTags() == null ? Map.of() : svc.getTags());
+        if (!PROPAGATE_TAGS_SERVICE.equals(svc.getPropagateTags())) {
+            // A service always hands its tasks its Floci mounts, so tagging it reloads the code its next tasks run.
+            tags.keySet().removeIf(key -> !key.startsWith(EcsContainerManager.MOUNT_TAG_PREFIX));
         }
+        request.setTags(tags);
         if (PROPAGATE_TAGS_TASK_DEFINITION.equals(svc.getPropagateTags())) {
             request.setPropagateTags(PROPAGATE_TAGS_TASK_DEFINITION);
         }

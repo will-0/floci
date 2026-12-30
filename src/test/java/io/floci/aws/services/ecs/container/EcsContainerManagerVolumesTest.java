@@ -332,6 +332,39 @@ class EcsContainerManagerVolumesTest {
         verify(builder, never()).withBind("/app/nope", "/app/nope");
     }
 
+    @Test
+    void mountTagBindsAHostFolderReadOnlyOverItsContainer() {
+        ContainerDefinition app = new ContainerDefinition();
+        app.setName("app");
+        app.setImage("app:latest");
+        TaskDefinition taskDef = new TaskDefinition();
+        taskDef.setFamily("mount-family");
+        taskDef.setContainerDefinitions(List.of(app));
+        EcsTask task = task("000000000000", "us-east-1");
+        String code = Path.of("/host/abs/dist").toAbsolutePath().toString();
+        task.setTags(Map.of("floci:mount:app", code + ":/app", "floci:mount:other", "/host/other:/other"));
+
+        manager.startTask(task, taskDef, List.of(), "us-east-1");
+
+        verify(builder, times(1)).withReadOnlyBind(any(), any());
+        verify(builder).withReadOnlyBind(code, "/app");
+    }
+
+    @Test
+    void mountTagWithoutAContainerPathRejectsLaunch() {
+        ContainerDefinition app = new ContainerDefinition();
+        app.setName("app");
+        app.setImage("app:latest");
+        TaskDefinition taskDef = new TaskDefinition();
+        taskDef.setFamily("mount-family");
+        taskDef.setContainerDefinitions(List.of(app));
+        EcsTask task = task("000000000000", "us-east-1");
+        task.setTags(Map.of("floci:mount:app", "/host/abs/dist"));
+
+        assertThrows(AwsException.class, () -> manager.startTask(task, taskDef, List.of(), "us-east-1"));
+        verify(builder, never()).withReadOnlyBind(any(), any());
+    }
+
     /**
      * Each EFS volume resolves to a shared local Docker named volume keyed by file system id
      * AND effective root (here: rootDirectory, since neither volume sets an accessPointId),
