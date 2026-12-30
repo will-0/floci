@@ -47,6 +47,7 @@ class EksPodIdentityWebhookTest {
     private final AtomicInteger reads = new AtomicInteger();
     private volatile EksClusterManager.ServiceAccountRead unreadable;
     private volatile CountDownLatch readGate;
+    private volatile EksPodRequests.Scale requestScale = EksPodRequests.Scale.NONE;
 
     private EksPodIdentityWebhook webhook(String endpoint) {
         return new EksPodIdentityWebhook(eks, addons, associations, () -> endpoint,
@@ -65,7 +66,7 @@ class EksPodIdentityWebhookTest {
                             MAPPER.writeValueAsString(Map.of("apiVersion", "v1", "kind", "List",
                                     "items", List.copyOf(serviceAccounts.values()))));
                 },
-                cluster -> "eu-west-1", Duration.ofMillis(500));
+                cluster -> "eu-west-1", Duration.ofMillis(500), cluster -> requestScale);
     }
 
     @BeforeEach
@@ -178,6 +179,19 @@ class EksPodIdentityWebhookTest {
         assertEquals(Boolean.TRUE, response(review).get("allowed"));
         assertNull(patchOf(review));
         assertFalse(response(review).containsKey("patchType"));
+    }
+
+    @Test
+    void aPodOfAClusterWhoseNodesAreSmallerThanTheirTypeAsksForTheirShare() throws Exception {
+        when(associations.list(any(), anyString(), anyString(), any(), any()))
+                .thenReturn(new EksPodIdentityAssociationService.Page(List.of(), null));
+        requestScale = new EksPodRequests.Scale(1, 0.5);
+
+        Map<String, Object> review = webhook.review(CLUSTER_NAME, ACCOUNT_ID, admissionReview(pod("unassociated",
+                List.of(Map.of("name", "app", "resources", Map.of("requests", Map.of("memory", "16Gi")))))));
+
+        assertEquals("/spec/containers/0/resources/requests", patchOf(review).get(0).get("path").asText());
+        assertEquals(String.valueOf(8L << 30), patchOf(review).get(0).get("value").get("memory").asText());
     }
 
     @Test

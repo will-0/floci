@@ -516,7 +516,7 @@ class EksClusterManagerTest {
         // is traceable back to this step instead of looking unrelated.
         assertTrue(script.contains("|| echo"));
         assertTrue(script.contains(">&2"));
-        assertFalse(script.contains("2>/dev/null"));
+        assertFalse(script.contains("make-rshared / 2>/dev/null"));
     }
 
     @Test

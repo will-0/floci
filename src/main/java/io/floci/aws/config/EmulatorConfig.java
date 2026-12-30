@@ -5010,6 +5010,16 @@ public interface EmulatorConfig {
         boolean defaultStorageClass();
 
         /**
+         * When true, each managed node group runs its own nodes, as many as its {@code scalingConfig.desiredSize}:
+         * k3s agents spread over the group's subnets, with its labels, taints and instance type, and the cluster's own
+         * node keeps to the control plane, as EKS's runs no pods. Workloads that place pods by node, such as a
+         * required anti-affinity across hosts or zones, then schedule as they do on EKS. When false (default), the
+         * cluster's one node stands for every node group's nodes.
+         */
+        @WithDefault("false")
+        boolean nodeGroupNodes();
+
+        /**
          * The local-path provisioner image that serves EKS Auto Mode block storage: while a cluster's
          * {@code storageConfig.blockStorage} is enabled, claims of a StorageClass whose provisioner is
          * {@code ebs.csi.eks.amazonaws.com} are provisioned from the node's disk by it. The default is the version

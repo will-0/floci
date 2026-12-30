@@ -973,10 +973,11 @@ class EksServiceTest {
             restarted.init();
 
             verify(clusterManager).restoreCluster(persisted);
-            // CREATING hands the cluster to the readiness poller, which re-extracts the CA and
-            // flips it back to ACTIVE once the API server answers.
-            assertEquals(ClusterStatus.CREATING,
+            // It stays ACTIVE, as an EKS cluster does through a control plane restart, and is handed
+            // to the readiness poller, which re-extracts the CA once the API server answers.
+            assertEquals(ClusterStatus.ACTIVE,
                     restarted.describeCluster("persisted-cluster").getStatus());
+            assertTrue(restarted.describeCluster("persisted-cluster").isFinalizePending());
             // A FAILED record has nothing to re-latch.
             verify(clusterManager, never()).restoreCluster(failed);
             assertEquals(ClusterStatus.FAILED,
@@ -1014,7 +1015,7 @@ class EksServiceTest {
 
             verify(clusterManager).restoreCluster(persisted);
             Cluster restored = clusterStore.getForAccount(otherAccount, "us-east-1::persisted-cluster").orElseThrow();
-            assertEquals(ClusterStatus.CREATING, restored.getStatus());
+            assertEquals(ClusterStatus.ACTIVE, restored.getStatus());
             // Rehydrated from the storage key, so the readiness poller's later put also lands
             // under the owner.
             assertEquals(otherAccount, restored.getAccountId());

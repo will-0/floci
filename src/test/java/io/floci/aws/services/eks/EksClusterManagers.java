@@ -180,6 +180,7 @@ final class EksClusterManagers {
         EmulatorConfig.EksServiceConfig eks = mock(EmulatorConfig.EksServiceConfig.class);
         when(config.services()).thenReturn(services);
         when(config.storage()).thenReturn(mock(EmulatorConfig.StorageConfig.class));
+        when(config.tls()).thenReturn(mock(EmulatorConfig.TlsConfig.class));
         when(services.eks()).thenReturn(eks);
         when(eks.defaultImage()).thenReturn("rancher/k3s:v1.30.0-k3s1");
         when(eks.apiServerBasePort()).thenReturn(6440);

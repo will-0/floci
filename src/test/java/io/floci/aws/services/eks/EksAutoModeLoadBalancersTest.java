@@ -87,7 +87,7 @@ class EksAutoModeLoadBalancersTest {
     @Test
     void onlyLoadBalancerServicesOfTheAutoModeClassWithATcpNodePortGetOne() throws Exception {
         List<EksAutoModeLoadBalancers.NlbService> services =
-                EksAutoModeLoadBalancers.nlbServices(JacksonConfig.jsonMapper().readTree(SERVICES), false);
+                EksAutoModeLoadBalancers.nlbServices(JacksonConfig.jsonMapper().readTree(SERVICES), true, false);
 
         // UDP gets no listener, as Floci's load balancers serve TCP and HTTP only; a Service with no TCP NodePort
         // (only UDP, or allocateLoadBalancerNodePorts false) gets no load balancer.
@@ -112,7 +112,7 @@ class EksAutoModeLoadBalancersTest {
                 ]}""";
 
         List<EksAutoModeLoadBalancers.NlbService> services =
-                EksAutoModeLoadBalancers.nlbServices(JacksonConfig.jsonMapper().readTree(classes), classless);
+                EksAutoModeLoadBalancers.nlbServices(JacksonConfig.jsonMapper().readTree(classes), true, classless);
 
         assertEquals(List.of(expected.split(" ")),
                 services.stream().map(EksAutoModeLoadBalancers.NlbService::stack).toList());
@@ -121,9 +121,36 @@ class EksAutoModeLoadBalancersTest {
     @Test
     void aServiceWithoutASchemeAnnotationGetsAnInternalLoadBalancer() throws Exception {
         List<EksAutoModeLoadBalancers.NlbService> services = EksAutoModeLoadBalancers.nlbServices(JacksonConfig.jsonMapper()
-                .readTree(SERVICES.replace(EksAutoModeLoadBalancers.SCHEME_ANNOTATION, "example.com/other")), false);
+                .readTree(SERVICES.replace(EksAutoModeLoadBalancers.SCHEME_ANNOTATION, "example.com/other")), true, false);
 
         assertEquals("internal", services.getFirst().scheme());
+    }
+
+    @Test
+    void theCloudProviderServesOnlyClasslessServicesAnnotatedNlbAndFacesTheInternetUnlessAsked() throws Exception {
+        String services = """
+                {"items": [
+                  {"metadata": {"namespace": "a", "name": "nlb", "uid": "1",
+                                "annotations": {"service.beta.kubernetes.io/aws-load-balancer-type": "nlb"}},
+                   "spec": {"type": "LoadBalancer", "ports": [{"port": 443, "nodePort": 30443}]}},
+                  {"metadata": {"namespace": "a", "name": "internal", "uid": "2",
+                                "annotations": {"service.beta.kubernetes.io/aws-load-balancer-type": "nlb",
+                                                "service.beta.kubernetes.io/aws-load-balancer-internal": "true"}},
+                   "spec": {"type": "LoadBalancer", "ports": [{"port": 443, "nodePort": 30444}]}},
+                  {"metadata": {"namespace": "a", "name": "classic", "uid": "3"},
+                   "spec": {"type": "LoadBalancer", "ports": [{"port": 80, "nodePort": 30080}]}},
+                  {"metadata": {"namespace": "a", "name": "auto", "uid": "4",
+                                "annotations": {"service.beta.kubernetes.io/aws-load-balancer-type": "nlb"}},
+                   "spec": {"type": "LoadBalancer", "loadBalancerClass": "eks.amazonaws.com/nlb",
+                            "ports": [{"port": 80, "nodePort": 30081}]}}
+                ]}""";
+
+        List<EksAutoModeLoadBalancers.NlbService> served = EksAutoModeLoadBalancers.nlbServices(
+                JacksonConfig.jsonMapper().readTree(services), false, false);
+
+        assertEquals(List.of("a/nlb", "a/internal"), served.stream().map(EksAutoModeLoadBalancers.NlbService::stack).toList());
+        assertEquals(List.of("internet-facing", "internal"),
+                served.stream().map(EksAutoModeLoadBalancers.NlbService::scheme).toList());
     }
 
     @Test

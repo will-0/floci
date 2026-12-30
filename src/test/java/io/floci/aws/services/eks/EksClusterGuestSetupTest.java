@@ -306,7 +306,7 @@ class EksClusterGuestSetupTest {
 
         manager.podIdentityAgentChanged(cluster);
 
-        verify(addons, never()).isInstalled(any(), anyString());
+        verify(addons, never()).isInstalled(any(), eq(EksPodIdentityWebhook.POD_IDENTITY_ADDON));
         verify(dockerClient, never()).execCreateCmd(anyString());
     }
 

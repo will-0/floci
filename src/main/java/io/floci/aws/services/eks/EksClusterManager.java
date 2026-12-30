@@ -26,6 +26,7 @@ import io.floci.aws.core.common.dns.DnsClientVpcSource.ClientVpc;
 import io.floci.aws.core.common.dns.DnsForwardingRule;
 import io.floci.aws.core.common.dns.DnsForwardingRuleSource;
 import io.floci.aws.core.common.dns.DnsRecordSource;
+import io.floci.aws.core.common.RequestScopes;
 import io.floci.aws.core.common.docker.ContainerBuilder;
 import io.floci.aws.core.common.docker.ContainerDetector;
 import io.floci.aws.core.common.docker.ContainerExec;
@@ -212,6 +213,13 @@ public class EksClusterManager
             """;
     static final String BLOCK_STORAGE_MANIFEST_FILE = "floci-eks-auto-mode-block-storage.yaml";
     static final String BLOCK_STORAGE_MANIFEST_TAR_ENTRY = "server/manifests/" + BLOCK_STORAGE_MANIFEST_FILE;
+    static final String EBS_CSI_ADDON = "aws-ebs-csi-driver";
+    static final String EBS_CSI_MANIFEST_FILE = "floci-eks-ebs-csi-driver.yaml";
+    static final String EBS_CSI_MANIFEST_TAR_ENTRY = "server/manifests/" + EBS_CSI_MANIFEST_FILE;
+    static final String EBS_CSI_MANIFEST_REMOVED = """
+            # The aws-ebs-csi-driver add-on is not installed on this cluster.
+            # k3s deletes the provisioner an earlier version of this file created.
+            """;
     // The manifest once block storage is off: no objects, so k3s deletes the provisioner it held before.
     static final String BLOCK_STORAGE_MANIFEST_REMOVED = """
             # EKS Auto Mode block storage is off for this cluster.
@@ -385,6 +393,7 @@ public class EksClusterManager
      * setup is slow must not hold back the others' readiness.
      */
     private final ExecutorService guestSetupExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final EksNodeGroupNodes nodeGroupNodes = new EksNodeGroupNodes(this);
     /** Orders the changes to a cluster's private endpoint, one lock per cluster resource name. */
     private final ConcurrentHashMap<String, Object> privateEndpointLocks = new ConcurrentHashMap<>();
 
@@ -990,6 +999,7 @@ public class EksClusterManager
             if (nodeLimits != null) {
                 nodeLimits.addKubeletArgs(serverArgs);
             }
+            serverArgs.addAll(hostKubeletArgs(cluster.getVersion()));
 
             try {
                 String nodeName = deriveClusterNodePrivateDnsName(cluster);
@@ -1012,7 +1022,7 @@ public class EksClusterManager
             try {
                 String region = clusterRegion(cluster);
                 String az = deriveClusterNodeAvailabilityZone(cluster, region);
-                Nodegroup nodegroup = selectFirstNodegroup(cluster);
+                Nodegroup nodegroup = nodeGroupsRunOwnNodes() ? null : selectFirstNodegroup(cluster);
                 String nodeLabels = buildNodeLabels(cluster, nodegroup, az, region);
                 if (nodeLabels != null && !nodeLabels.isBlank()) {
                     serverArgs.add("--kubelet-arg=node-labels=" + nodeLabels);
@@ -1198,8 +1208,10 @@ public class EksClusterManager
         }
         injectEcrRegistryMirror(containerId, cluster, registries);
         linkContainerdCertsDir(containerId, cluster.getName());
+        trustExtraCas(containerId, cluster.getName());
         registerPodIdentityWebhook(containerId, cluster);
         applyBlockStorage(containerId, cluster);
+        applyEbsCsiDriver(containerId, cluster);
         applyCompute(containerId, cluster);
         applyLoadBalancing(containerId, cluster);
         if (signingKeyFiles != null) {
@@ -1726,6 +1738,9 @@ public class EksClusterManager
      */
     public void stopCluster(Cluster cluster) {
         String resourceName = clusterResourceName(cluster);
+        if (nodeGroupsRunOwnNodes()) {
+            nodeGroupNodes.removeAll(cluster);
+        }
         abandonGuestSetup(cluster.getContainerId(), "its cluster was deleted");
         // A cluster made again under the name starts with no restarts of its own.
         restartedNodes.remove(resourceName);
@@ -1768,6 +1783,172 @@ public class EksClusterManager
         }
         ContainerStorageHelper.removeNamedVolume(config, lifecycleManager, clusterResourceName(cluster));
         LOG.infov("Stopped k3s container for cluster {0}", cluster.getName());
+    }
+
+    /**
+     * What a node's kubelet needs on this Docker host beyond what an EKS node's does. From Kubernetes 1.35 a kubelet
+     * refuses a cgroup v1 host unless told otherwise; an EKS node runs cgroup v2, and its containers share the Docker
+     * host's kernel, which may still run v1.
+     */
+    List<String> hostKubeletArgs(String kubernetesVersion) {
+        if (!"1".equals(hostCgroupVersion()) || minorVersion(kubernetesVersion) < 35) {
+            return List.of();
+        }
+        return List.of("--kubelet-arg=fail-cgroupv1=false");
+    }
+
+    private String hostCgroupVersion() {
+        try {
+            return lifecycleManager.getDockerClient().infoCmd().exec().getCGroupVersion();
+        } catch (RuntimeException e) {
+            LOG.warnv("Docker host cgroup version unavailable: {0}", e.getMessage());
+            return null;
+        }
+    }
+
+    static int minorVersion(String kubernetesVersion) {
+        try {
+            return Integer.parseInt(kubernetesVersion.split("\\.")[1]);
+        } catch (RuntimeException e) {
+            return Integer.MAX_VALUE;
+        }
+    }
+
+    /**
+     * Gives a node the CAs in {@code floci.tls.extra-ca-path}, which Floci's own HTTPS clients trust, as a node image
+     * carries an organisation's CAs: behind a proxy that re-signs HTTPS, its containerd then pulls public images as
+     * Floci reaches public endpoints. Go reads every file in {@code /etc/ssl/certs}.
+     */
+    void trustExtraCas(String containerId, String clusterName) {
+        Optional<Path> extraCas = ContainerCaBundle.extraCaFile(config);
+        if (extraCas.isEmpty()) {
+            return;
+        }
+        try {
+            RetryingTarCopier.copyBytes(lifecycleManager.getDockerClient(), containerId, "/etc/ssl/certs",
+                    "floci-extra-ca.pem", Files.readAllBytes(extraCas.get()), 0644,
+                    RetryingTarCopier.DEFAULT_MAX_ATTEMPTS, archiveRetryBackoffMillis);
+        } catch (Exception e) {
+            LOG.warnv("EKS cluster {0}: could not give its node the CAs in {1}: {2}", clusterName, extraCas.get(),
+                    e.getMessage());
+        }
+    }
+
+    // The k3s agents of node groups (floci.services.eks.node-group-nodes) set themselves up through these.
+
+    ContainerLifecycleManager lifecycleManager() {
+        return lifecycleManager;
+    }
+
+    ContainerBuilder containerBuilder() {
+        return containerBuilder;
+    }
+
+    Optional<String> eksDockerNetwork() {
+        return config.services().eks().dockerNetwork();
+    }
+
+    boolean embeddedDnsEnabled() {
+        return config.services().eks().embeddedDns();
+    }
+
+    /** Whether each managed node group runs its own nodes ({@link EksNodeGroupNodes}). */
+    boolean nodeGroupsRunOwnNodes() {
+        return config.services().eks().nodeGroupNodes();
+    }
+
+    /** Starts and stops node group nodes to match the cluster's node groups, in the background. */
+    void reconcileNodeGroupNodes(Cluster cluster) {
+        if (nodeGroupsRunOwnNodes() && cluster != null) {
+            guestSetupExecutor.submit(() -> nodeGroupNodes.reconcile(cluster));
+        }
+    }
+
+    /** The node limits of an instance of the group's instance type on this Docker host. */
+    Optional<EksNodeCapacity.Limits> nodeGroupCapacity(Cluster cluster, Nodegroup group) {
+        try {
+            Info host = lifecycleManager.getDockerClient().infoCmd().exec();
+            return instanceTypeCatalog.find(resolveNodegroupInstanceType(cluster, group))
+                    .map(type -> EksNodeCapacity.calculate(type, host.getMemTotal(), host.getNCPU(),
+                            config.services().eks().maxMemoryMib(), config.services().eks().maxVcpus()));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * What pod requests keep of themselves so pods fit the cluster's nodes ({@link EksPodRequests}): with node groups
+     * running nodes of their own, the least share of its instance type any group's node gets.
+     */
+    EksPodRequests.Scale podRequestScale(Cluster cluster) {
+        EksPodRequests.Scale scale = EksPodRequests.Scale.NONE;
+        if (!nodeGroupsRunOwnNodes()) {
+            return scale;
+        }
+        for (Nodegroup group : listActiveNodegroups(cluster)) {
+            Optional<CatalogInstanceType> type = instanceTypeCatalog.find(resolveNodegroupInstanceType(cluster, group));
+            Optional<EksNodeCapacity.Limits> node = nodeGroupCapacity(cluster, group);
+            if (type.isPresent() && node.isPresent()) {
+                scale = scale.fit(type.get(), node.get());
+            }
+        }
+        return scale;
+    }
+
+    /** The Availability Zone of {@code subnetId}, in the cluster's account and Region. */
+    Optional<String> subnetZone(Cluster cluster, String subnetId) {
+        Ec2Service ec2 = ec2Service();
+        if (ec2 == null || subnetId == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(RequestScopes.callAs(resolveClusterAccountId(cluster), clusterRegion(cluster),
+                    () -> ec2.requireSubnet(clusterRegion(cluster), subnetId).getAvailabilityZone()));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** An address of {@code subnetId} for a node: {@code previous} while it is still free, else a free one. */
+    Optional<String> leaseNodeAddress(Cluster cluster, String subnetId, String previous) {
+        Ec2Service ec2 = ec2Service();
+        if (ec2 == null) {
+            return Optional.empty();
+        }
+        String account = resolveClusterAccountId(cluster);
+        String region = clusterRegion(cluster);
+        if (previous != null && ec2.reserveVpcPrivateIp(account, region, subnetId, previous)) {
+            return Optional.of(previous);
+        }
+        return ec2.allocateVpcPrivateIp(account, region, subnetId);
+    }
+
+    void attachNodeToVpc(Cluster cluster, String subnetId, String containerId, String address) {
+        Ec2Service ec2 = ec2Service();
+        String vpcId = cluster.getResourcesVpcConfig() != null ? cluster.getResourcesVpcConfig().getVpcId() : null;
+        if (ec2 == null || vpcId == null || ec2.attachContainerToVpc(resolveClusterAccountId(cluster),
+                clusterRegion(cluster), vpcId, subnetId, containerId, address).isEmpty()) {
+            throw new IllegalStateException("could not attach it to VPC " + vpcId + " at " + address);
+        }
+    }
+
+    void releaseNodeAddress(Cluster cluster, String subnetId, String address) {
+        Ec2Service ec2 = ec2Service();
+        if (ec2 != null) {
+            ec2.releaseVpcPrivateIp(resolveClusterAccountId(cluster), clusterRegion(cluster), subnetId, address);
+        }
+    }
+
+    /** What a created node container gets before it starts, as the cluster's own node does in {@link #launchCluster}. */
+    void prepareNodeContainer(String containerId, Cluster cluster, String podResolvConf) {
+        injectEcrRegistryMirror(containerId, cluster, startingRegistriesYaml(cluster));
+        linkContainerdCertsDir(containerId, cluster.getName());
+        trustExtraCas(containerId, cluster.getName());
+        if (podResolvConf != null) {
+            RetryingTarCopier.copyBytes(lifecycleManager.getDockerClient(), containerId, "/etc",
+                    POD_RESOLV_CONF_TAR_ENTRY, podResolvConf.getBytes(StandardCharsets.UTF_8), 0644,
+                    RetryingTarCopier.DEFAULT_MAX_ATTEMPTS, archiveRetryBackoffMillis);
+        }
     }
 
     String selectNodeInstanceType(String requestedType) {
@@ -1883,9 +2064,15 @@ public class EksClusterManager
 
     /**
      * Whether the cluster's node gets k3s's ServiceLB: not while EKS Auto Mode load balancing is on, which serves
-     * the LoadBalancer Services of no class itself, as {@code eks.amazonaws.com/nlb} is then the cluster default.
+     * the LoadBalancer Services of no class itself, as {@code eks.amazonaws.com/nlb} is then the cluster default, nor
+     * while node groups run their own nodes, whose LoadBalancer Services the AWS cloud provider serves, as on EKS
+     * ({@link EksAutoModeLoadBalancers}).
      */
-    static boolean serviceLb(Cluster cluster) {
+    boolean serviceLb(Cluster cluster) {
+        return !nodeGroupsRunOwnNodes() && autoModeLeavesServiceLb(cluster);
+    }
+
+    static boolean autoModeLeavesServiceLb(Cluster cluster) {
         return cluster == null || cluster.getKubernetesNetworkConfig() == null
                 || !ElasticLoadBalancing.loadBalancingOn(cluster.getKubernetesNetworkConfig().getElasticLoadBalancing());
     }
@@ -2358,8 +2545,40 @@ public class EksClusterManager
                   set -- "$@" --kubelet-arg=feature-gates=KubeletInUserNamespace=true
                 fi
                 """.formatted(uidMap, cgroupRoot)
+                + RESTRICTED_OOM_SCORE_SCRIPT
+                + INOTIFY_INSTANCES_SCRIPT
                 + SharedMounts.thenExec(program, "CSI drivers and an external CNI may not work");
     }
+
+    /**
+     * containerd, the kubelet and k3s each hold inotify instances, which nodes share with their Docker host: a host
+     * left at the kernel's default of 128 runs out after a handful of nodes, and the next one exits with "too many
+     * open files". A node raises the host's limit to 1024 when it is lower and the node may.
+     */
+    static final String INOTIFY_INSTANCES_SCRIPT = """
+            i=/proc/sys/fs/inotify/max_user_instances
+            [ "$(cat $i)" -ge 1024 ] 2>/dev/null || (echo 1024 > $i) 2>/dev/null || :
+            """;
+
+    /**
+     * A Docker host that withholds {@code CAP_SYS_RESOURCE} from its containers, as some sandboxes do, lets no process
+     * in the node lower its OOM score, and runc does that for every pod sandbox ("failed to update
+     * /proc/self/oom_score_adj: Permission denied"). containerd then keeps each container's score at or above its own,
+     * as k3s has it do in a user namespace, through a template that imports the setting beside k3s's own
+     * configuration. A template other than this one is left as it is.
+     */
+    static final String RESTRICTED_OOM_SCORE_SCRIPT = """
+            if ! (echo -1 > /proc/self/oom_score_adj) 2>/dev/null; then
+              d=/var/lib/rancher/k3s/agent/etc/containerd
+              t="$d/config-v3.toml.tmpl"
+              mkdir -p "$d"
+              printf '%s\\n' 'version = 3' "[plugins.'io.containerd.cri.v1.runtime']" \
+                '  restrict_oom_score_adj = true' > "$d/floci-oom-score.toml"
+              if [ ! -e "$t" ] || grep -q floci-oom-score "$t"; then
+                printf '%s\\n' "imports = [\\"$d/floci-oom-score.toml\\"]" '{{ template "base" . }}' > "$t"
+              fi
+            fi
+            """;
 
     /**
      * {@link #RSHARE_ENTRYPOINT}, preceded by the node's side of the VPC pod network, from what
@@ -2592,7 +2811,7 @@ public class EksClusterManager
      * Floci's public fallback resolvers stay out of the file: CoreDNS picks among its upstreams at random,
      * so one of them would answer some lookups of Floci's names. Floci forwards every other name itself.
      */
-    private String podResolvConf(List<String> callerArgs) {
+    String podResolvConf(List<String> callerArgs) {
         if (EksClusterArgs.setsKubeletResolvConf(callerArgs)) {
             return null;
         }
@@ -3401,6 +3620,31 @@ public class EksClusterManager
         applyAutoModeManifest(containerId, cluster, StorageConfig.blockStorageOn(cluster.getStorageConfig()),
                 BLOCK_STORAGE_MANIFEST_FILE, BLOCK_STORAGE_MANIFEST_TAR_ENTRY, this::blockStorageManifest,
                 BLOCK_STORAGE_MANIFEST_REMOVED, "block storage provisioner");
+    }
+
+    /**
+     * Serves the claims of a StorageClass naming {@code ebs.csi.aws.com} while the cluster has the
+     * {@code aws-ebs-csi-driver} add-on, as the driver does on EKS: from the node's disk, by the same local-path
+     * provisioner as Auto Mode's block storage, under the driver's name. Otherwise removes it, as
+     * {@link #applyBlockStorage} does.
+     */
+    void applyEbsCsiDriver(String containerId, Cluster cluster) {
+        EksAddonService addons = addonService();
+        boolean installed = addons != null && addons.isInstalled(cluster, EBS_CSI_ADDON);
+        applyAutoModeManifest(containerId, cluster, installed, EBS_CSI_MANIFEST_FILE, EBS_CSI_MANIFEST_TAR_ENTRY,
+                () -> blockStorageManifest().replace("floci-auto-mode-ebs-provisioner", "floci-ebs-csi-provisioner")
+                        .replace("ebs.csi.eks.amazonaws.com", "ebs.csi.aws.com")
+                        .replace("/var/lib/rancher/k3s/storage/ebs", "/var/lib/rancher/k3s/storage/ebs-csi"),
+                EBS_CSI_MANIFEST_REMOVED, "EBS CSI driver");
+    }
+
+    /** CreateAddon stored, or DeleteAddon removed, an add-on of {@code cluster} whose effect is in its node. */
+    public void addonChanged(Cluster cluster, String addonName) {
+        if (EksPodIdentityWebhook.POD_IDENTITY_ADDON.equalsIgnoreCase(addonName)) {
+            podIdentityAgentChanged(cluster);
+        } else if (EBS_CSI_ADDON.equalsIgnoreCase(addonName) && cluster.getContainerId() != null) {
+            applyEbsCsiDriver(cluster.getContainerId(), cluster);
+        }
     }
 
     /**
@@ -4661,7 +4905,7 @@ public class EksClusterManager
     private boolean controlPlaneRefusesPods(Cluster cluster, List<EksAutoModeNodes.NodePool> pools,
                                             Map<String, CatalogImage> workerImages) {
         if (!listActiveNodegroups(cluster).isEmpty()) {
-            return false;
+            return nodeGroupsRunOwnNodes();
         }
         return computeOn(cluster) ? autoModeNodesRunPods(pools, workerImages)
                 : !config.services().eks().controlPlaneRunsPodsWithoutNodes();
@@ -4751,6 +4995,7 @@ public class EksClusterManager
         synchronized (controlPlaneTaintLocks.lockFor(controlPlaneTaintKey(cluster))) {
             applyControlPlaneTaintNow(cluster, containerId);
         }
+        reconcileNodeGroupNodes(cluster);
     }
 
     private void applyControlPlaneTaintNow(Cluster cluster, String containerId) {

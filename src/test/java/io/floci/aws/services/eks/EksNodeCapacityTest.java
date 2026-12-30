@@ -71,7 +71,7 @@ class EksNodeCapacityTest {
         assertTrue(args.contains("--kubelet-arg=kube-reserved=cpu=" + limits.kubeCpuMilli()
                 + "m,memory=" + limits.kubeMemoryMib() + "Mi"));
         assertTrue(args.contains("--kubelet-arg=eviction-hard=memory.available<"
-                + limits.evictionMemoryMib() + "Mi,nodefs.available<10%,nodefs.inodesFree<5%"));
+                + limits.evictionMemoryMib() + "Mi,nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%"));
     }
 
     @Test
