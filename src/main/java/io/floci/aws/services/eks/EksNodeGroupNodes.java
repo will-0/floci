@@ -236,12 +236,13 @@ final class EksNodeGroupNodes {
             }
             if (withData) {
                 manager.lifecycleManager().removeVolume(name);
-                String node = nodeName(container);
-                if (node != null && cluster.getContainerId() != null) {
-                    manager.execInContainerForResult(cluster.getContainerId(),
-                            new String[]{"kubectl", "delete", "node", node, "--ignore-not-found=true"}, 15);
-                    forgetNodePassword(cluster, node);
-                }
+            }
+            // As an instance replaced on EKS is a new node, so the agent that follows registers its labels afresh.
+            String node = nodeName(container);
+            if (node != null && cluster.getContainerId() != null) {
+                manager.execInContainerForResult(cluster.getContainerId(),
+                        new String[]{"kubectl", "delete", "node", node, "--ignore-not-found=true"}, 15);
+                forgetNodePassword(cluster, node);
             }
         } catch (RuntimeException e) {
             LOG.warnv("EKS cluster {0} could not remove node container {1}: {2}", cluster.getName(), name,
