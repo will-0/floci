@@ -228,7 +228,7 @@ final class EksNodeGroupNodes {
     private void remove(Cluster cluster, Container container, boolean withData) {
         String name = container.getNames()[0].replaceFirst("^/", "");
         try {
-            manager.lifecycleManager().removeIfExists(name);
+            manager.lifecycleManager().removeIfExistsStrict(name, true);
             String subnet = container.getLabels().get(SUBNET_LABEL);
             String address = container.getLabels().get(ADDRESS_LABEL);
             if (subnet != null && address != null) {
