@@ -15,9 +15,11 @@ import java.net.Socket;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Semaphore;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * TCP auth proxy for a single RDS DB instance or cluster.
@@ -56,6 +58,7 @@ public class RdsAuthProxy {
     private final HandoverLoginResolver handoverLoginResolver;
     private final PostgresProtocolHandler.RoleLogins roleLogins;
     private final RdsMysqlIamLogins mysqlIamLogins;
+    private volatile Supplier<Map<String, String>> sessionParameters = Map::of;
 
     private volatile boolean running;
     private ServerSocket serverSocket;
@@ -243,6 +246,11 @@ public class RdsAuthProxy {
         this.mysqlIamLogins = mysqlIamLogins;
     }
 
+    /** Run-time parameters every PostgreSQL session opens with, over any the client gave. */
+    public void sessionParameters(Supplier<Map<String, String>> sessionParameters) {
+        this.sessionParameters = sessionParameters;
+    }
+
     public void start(int proxyPort) throws IOException {
         serverSocket = listenSocket(proxyPort, ListenBacklog.ACCEPT);
         running = true;
@@ -402,7 +410,8 @@ public class RdsAuthProxy {
                                     client, connector, masterUsername, masterPassword, dbName,
                                     iamEnabled, sigV4, binding, tlsCertificates, authAdapter,
                                     handshakeTimeoutMillis, true, endpointKind == EndpointKind.DATABASE,
-                                    (user, database, parameters) -> { }, null, forceSsl.getAsBoolean(),
+                                    (user, database, parameters) -> parameters.putAll(sessionParameters.get()),
+                                    null, forceSsl.getAsBoolean(),
                                     handoverLoginResolver.resolve(),
                                     RdsContainerManager.postgresDatabaseFunctionsSql(), roleLogins);
                     if (session != null) {

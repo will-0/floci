@@ -1380,7 +1380,55 @@ public class RdsContainerManager implements RdsBackendGate, RdsBackendEndpointRe
      * {@link #postgresSlotFunctionsSql} and the extension privilege of {@link #postgresExtensionPrivilegeSql}.
      */
     public static String postgresDatabaseFunctionsSql() {
-        return postgresSlotFunctionsSql() + postgresExtensionPrivilegeSql();
+        return postgresSlotFunctionsSql() + postgresExtensionPrivilegeSql() + postgresAuroraFunctionsSql();
+    }
+
+    /** The session parameter naming the Aurora member a connection reached. */
+    public static final String AURORA_INSTANCE_PARAMETER = "floci.aurora_db_instance_identifier";
+    /** The session parameter listing an Aurora cluster's members, comma-separated, writer first. */
+    public static final String AURORA_MEMBERS_PARAMETER = "floci.aurora_cluster_members";
+
+    /**
+     * Aurora PostgreSQL's {@code aurora_db_instance_identifier()} and {@code aurora_replica_status()}, which the
+     * AWS drivers query for a cluster's topology. They answer from the session parameters the proxy of an
+     * Aurora member sets, {@link #AURORA_INSTANCE_PARAMETER} and {@link #AURORA_MEMBERS_PARAMETER}; without them,
+     * as on RDS for PostgreSQL, they raise the error a missing function does.
+     */
+    static String postgresAuroraFunctionsSql() {
+        return """
+                BEGIN;
+                SET LOCAL search_path = pg_catalog, pg_temp;
+                SELECT pg_advisory_xact_lock(7380442993616419);
+                CREATE OR REPLACE FUNCTION pg_catalog.aurora_db_instance_identifier() RETURNS text
+                LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $aurora$
+                DECLARE
+                    member text := nullif(current_setting('@INSTANCE@', true), '');
+                BEGIN
+                    IF member IS NULL THEN
+                        RAISE EXCEPTION 'function aurora_db_instance_identifier() does not exist'
+                            USING ERRCODE = 'undefined_function';
+                    END IF;
+                    RETURN member;
+                END
+                $aurora$;
+                CREATE OR REPLACE FUNCTION pg_catalog.aurora_replica_status()
+                RETURNS TABLE (server_id text, session_id text, replica_lag_in_msec double precision,
+                               last_update_timestamp timestamptz, cpu double precision)
+                LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $aurora$
+                DECLARE
+                    members text := nullif(current_setting('@MEMBERS@', true), '');
+                BEGIN
+                    IF members IS NULL THEN
+                        RAISE EXCEPTION 'function aurora_replica_status() does not exist'
+                            USING ERRCODE = 'undefined_function';
+                    END IF;
+                    RETURN QUERY SELECT m.id, CASE WHEN m.n = 1 THEN 'MASTER_SESSION_ID' ELSE m.id END,
+                        0::double precision, now(), 0::double precision
+                        FROM unnest(string_to_array(members, ',')) WITH ORDINALITY AS m(id, n);
+                END
+                $aurora$;
+                COMMIT;
+                """.replace("@INSTANCE@", AURORA_INSTANCE_PARAMETER).replace("@MEMBERS@", AURORA_MEMBERS_PARAMETER);
     }
 
     /**

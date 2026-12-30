@@ -1186,7 +1186,9 @@ public class PostgresProtocolHandler {
             + "AND p.pronamespace OPERATOR(pg_catalog.=) 'pg_catalog'::pg_catalog.regnamespace "
             + "AND t.evtname OPERATOR(pg_catalog.=) ANY ('{floci_extension_privilege_grant,"
             + "floci_extension_privilege_revoke,floci_extension_guard}'::pg_catalog.name[])) "
-            + "OPERATOR(pg_catalog.<) 3";
+            + "OPERATOR(pg_catalog.<) 3 OR NOT EXISTS (SELECT FROM pg_catalog.pg_proc WHERE proname "
+            + "OPERATOR(pg_catalog.=) 'aurora_replica_status' AND pronamespace "
+            + "OPERATOR(pg_catalog.=) 'pg_catalog'::pg_catalog.regnamespace)";
 
     /**
      * Whether the database has the Floci functions when the session goes ahead: they were there, or this
