@@ -3,6 +3,7 @@ package io.floci.aws.services.lambda.launcher;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.ExecCreateCmd;
 import com.github.dockerjava.api.exception.NotFoundException;
+import com.github.dockerjava.api.model.ContainerNetwork;
 import com.github.dockerjava.transport.DockerHttpClient;
 import io.floci.aws.config.EmulatorConfig;
 import io.floci.aws.core.common.AwsArnUtils;
@@ -22,6 +23,9 @@ import io.floci.aws.core.common.docker.RetryingTarCopier;
 import io.floci.aws.core.common.docker.StreamingDocker;
 import io.floci.aws.services.common.container.LaunchedContainerAwsEnv;
 import io.floci.aws.services.ec2.Ec2Service;
+import io.floci.aws.services.ec2.SecurityGroupFirewallManager;
+import io.floci.aws.services.ec2.SecurityGroupNftCompiler;
+import io.floci.aws.services.ec2.SecurityGroupPeerSource;
 import io.floci.aws.services.ecr.registry.EcrRegistryManager;
 import io.floci.aws.services.efs.EfsService;
 import io.floci.aws.services.efs.EfsVolumeMount;
@@ -39,6 +43,7 @@ import io.floci.aws.services.lambda.runtime.RuntimeApiServerFactory;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Typed;
 import jakarta.inject.Inject;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -76,6 +81,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -87,8 +93,8 @@ import java.util.stream.Stream;
  * rather than a bind mount, so it works when Floci itself runs inside Docker.
  */
 @ApplicationScoped
-@Typed(ContainerLauncher.class)
-public class ContainerLauncher implements LambdaRuntimeLauncher {
+@Typed({ContainerLauncher.class, SecurityGroupPeerSource.class})
+public class ContainerLauncher implements LambdaRuntimeLauncher, SecurityGroupPeerSource {
 
     private static final Logger LOG = Logger.getLogger(ContainerLauncher.class);
     private static final int MEMORY_MB_PER_VCPU = 1769;
@@ -148,6 +154,7 @@ public class ContainerLauncher implements LambdaRuntimeLauncher {
     private final LambdaContainerReconciler containerReconciler;
     /** The VPC address each VpcConfig function's container holds, returned once it is removed. */
     private final Map<String, VpcLease> vpcLeases = new ConcurrentHashMap<>();
+    @Inject Instance<SecurityGroupFirewallManager> firewallManager;
 
     @Inject
     public ContainerLauncher(ContainerBuilder containerBuilder,
@@ -497,6 +504,7 @@ public class ContainerLauncher implements LambdaRuntimeLauncher {
             throw e;
         }
         runtimeApiServer.markContainerStarted();
+        joinSecurityGroups(dockerClient, containerId);
         if (!exitByEvents) {
             watchForUnexpectedExit(dockerClient, containerId, runtimeApiServer);
         }
@@ -752,7 +760,10 @@ public class ContainerLauncher implements LambdaRuntimeLauncher {
         }
         if (ec2Service.attachContainerToVpc(accountId, region, fn.getVpcId(), subnetId, containerId, address.get())
                 .isPresent()) {
-            vpcLeases.put(containerId, new VpcLease(accountId, region, subnetId, address.get()));
+            Object groups = fn.getVpcConfig().get("SecurityGroupIds");
+            vpcLeases.put(containerId, new VpcLease(accountId, region, fn.getVpcId(), subnetId, address.get(),
+                    groups instanceof List<?> ids ? ids.stream().map(String::valueOf).collect(Collectors.toSet())
+                            : Set.of(), null));
         } else {
             ec2Service.releaseVpcPrivateIp(accountId, region, subnetId, address.get());
         }
@@ -763,7 +774,50 @@ public class ContainerLauncher implements LambdaRuntimeLauncher {
         VpcLease lease = vpcLeases.remove(containerId);
         if (lease != null) {
             ec2Service.releaseVpcPrivateIp(lease.accountId(), lease.region(), lease.subnetId(), lease.address());
+            if (lease.transportAddress() != null) {
+                reconcileSecurityGroups();
+            }
         }
+    }
+
+    /**
+     * VPC workloads take traffic on Floci's own Docker network, so a started VpcConfig function's address there is
+     * where its security groups admit it, as the function's ENI is a member of them on AWS.
+     */
+    private void joinSecurityGroups(DockerClient dockerClient, String containerId) {
+        VpcLease lease = vpcLeases.get(containerId);
+        if (lease == null || firewallManager == null || !firewallManager.get().enabled()) {
+            return;
+        }
+        dockerClient.inspectContainerCmd(containerId).exec().getNetworkSettings().getNetworks().values().stream()
+                .map(ContainerNetwork::getIpAddress)
+                .filter(ip -> ip != null && !ip.isBlank() && !ip.equals(lease.address()))
+                .findFirst()
+                .ifPresent(transport -> {
+                    vpcLeases.put(containerId, lease.withTransport(transport));
+                    reconcileSecurityGroups();
+                });
+    }
+
+    private void reconcileSecurityGroups() {
+        try {
+            firewallManager.get().reconcileAll();
+        } catch (RuntimeException e) {
+            LOG.warnv("Could not refresh security groups for Lambda containers: {0}", e.getMessage());
+        }
+    }
+
+    @Override
+    public List<SecurityGroupNftCompiler.Endpoint> securityGroupPeers(String flociAddress) {
+        return vpcLeases.entrySet().stream()
+                .filter(entry -> entry.getValue().transportAddress() != null)
+                .map(entry -> {
+                    VpcLease lease = entry.getValue();
+                    return new SecurityGroupNftCompiler.Endpoint(lease.accountId(), lease.region(), lease.vpcId(),
+                            "lambda:" + entry.getKey(), lease.address(), lease.transportAddress(), lease.groupIds(),
+                            List.of());
+                })
+                .toList();
     }
 
     public static boolean isAwsCredentialVariable(String name) {
@@ -1492,7 +1546,13 @@ public class ContainerLauncher implements LambdaRuntimeLauncher {
     /** Where a container's output is sent: the CloudWatch log group/stream and its region. */
     private record LogDestination(String accountId, String logGroup, String logStream, String region) { }
 
-    private record VpcLease(String accountId, String region, String subnetId, String address) { }
+    /** {@code transportAddress} is the container's address on Floci's network once it has started. */
+    private record VpcLease(String accountId, String region, String vpcId, String subnetId, String address,
+                            Set<String> groupIds, String transportAddress) {
+        VpcLease withTransport(String transport) {
+            return new VpcLease(accountId, region, vpcId, subnetId, address, groupIds, transport);
+        }
+    }
 
     /**
      * Arms an async watch (via Docker's own wait-for-exit API, not polling) that notices when

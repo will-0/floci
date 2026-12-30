@@ -449,14 +449,7 @@ public class SecurityGroupFirewallManager {
 
     public synchronized void reconcileAll() {
         for (Map.Entry<String, ProtectedEndpoint> entry : new ArrayList<>(endpoints.entrySet())) {
-            boolean running;
-            try {
-                running = Boolean.TRUE.equals(dockerClient.inspectContainerCmd(entry.getValue().helperId())
-                        .exec().getState().getRunning());
-            } catch (NotFoundException e) {
-                running = false;
-            }
-            if (!running) {
+            if (!running(entry.getValue().helperId())) {
                 quarantine(entry.getValue().helperId());
                 endpoints.remove(entry.getKey());
             }
@@ -473,9 +466,22 @@ public class SecurityGroupFirewallManager {
                         protectedEndpoint.prefixLists(), vpcResolvers);
                 apply(protectedEndpoint.helperId(), rules);
             } catch (RuntimeException e) {
+                // A helper removed since the check above has nothing left to protect.
+                if (!running(protectedEndpoint.helperId())) {
+                    endpoints.values().remove(protectedEndpoint);
+                    continue;
+                }
                 endpoints.values().forEach(endpoint -> quarantine(endpoint.helperId()));
                 throw e;
             }
+        }
+    }
+
+    private boolean running(String helperId) {
+        try {
+            return Boolean.TRUE.equals(dockerClient.inspectContainerCmd(helperId).exec().getState().getRunning());
+        } catch (NotFoundException e) {
+            return false;
         }
     }
 

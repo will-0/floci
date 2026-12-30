@@ -14,6 +14,8 @@ import com.github.dockerjava.api.command.WaitContainerCmd;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.model.AccessMode;
 import com.github.dockerjava.api.model.ContainerConfig;
+import com.github.dockerjava.api.model.ContainerNetwork;
+import com.github.dockerjava.api.model.NetworkSettings;
 import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.Mount;
 import com.github.dockerjava.api.model.MountType;
@@ -39,6 +41,8 @@ import io.floci.aws.services.cloudwatch.logs.CloudWatchLogsContainerLogSink;
 import io.floci.aws.services.cloudwatch.logs.CloudWatchLogsService;
 import io.floci.aws.services.common.container.LaunchedContainerAwsEnv;
 import io.floci.aws.services.ec2.Ec2Service;
+import io.floci.aws.services.ec2.SecurityGroupFirewallManager;
+import io.floci.aws.services.ec2.SecurityGroupNftCompiler;
 import io.floci.aws.services.ecr.registry.EcrRegistryManager;
 import io.floci.aws.services.efs.EfsService;
 import io.floci.aws.services.efs.model.AccessPointDescription;
@@ -58,6 +62,7 @@ import io.floci.aws.testing.ParallelLocks;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import jakarta.enterprise.inject.Instance;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -88,6 +93,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -1809,6 +1815,39 @@ class ContainerLauncherTest {
         order.verify(lifecycleManager).startCreated(eq("container-123"), any());
         order.verify(lifecycleManager).stopAndRemoveStrict("container-123", null, 1);
         order.verify(ec2Service).releaseVpcPrivateIp("000000000000", "us-east-1", "subnet-a", "172.31.0.20");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startedVpcFunctionIsAMemberOfItsSecurityGroupsUntilRemoved() throws Exception {
+        LambdaFunction fn = vpcFunction("vpc-peer-fn");
+        when(ec2Service.allocateVpcPrivateIp("000000000000", "us-east-1", "subnet-a")).thenReturn(Optional.of("172.31.0.25"));
+        when(ec2Service.attachContainerToVpc("000000000000", "us-east-1", "vpc-1", "subnet-a", "container-123", "172.31.0.25"))
+                .thenReturn(Optional.of("floci-vpc-1"));
+        SecurityGroupFirewallManager firewall = mock(SecurityGroupFirewallManager.class);
+        when(firewall.enabled()).thenReturn(true);
+        launcher.firewallManager = mock(Instance.class);
+        when(launcher.firewallManager.get()).thenReturn(firewall);
+        ContainerNetwork vpcNetwork = mock(ContainerNetwork.class);
+        lenient().when(vpcNetwork.getIpAddress()).thenReturn("172.31.0.25");
+        ContainerNetwork flociNetwork = mock(ContainerNetwork.class);
+        when(flociNetwork.getIpAddress()).thenReturn("172.18.0.40");
+        NetworkSettings networks = mock(NetworkSettings.class);
+        when(networks.getNetworks()).thenReturn(Map.of("floci-vpc-1", vpcNetwork, "floci", flociNetwork));
+        InspectContainerResponse inspected = mock(InspectContainerResponse.class);
+        when(inspected.getNetworkSettings()).thenReturn(networks);
+        InspectContainerCmd inspect = mock(InspectContainerCmd.class);
+        when(inspect.exec()).thenReturn(inspected);
+        when(dockerClient.inspectContainerCmd("container-123")).thenReturn(inspect);
+
+        ContainerHandle handle = launcher.launch(fn);
+
+        assertEquals(List.of(new SecurityGroupNftCompiler.Endpoint("000000000000", "us-east-1", "vpc-1",
+                "lambda:container-123", "172.31.0.25", "172.18.0.40", Set.of("sg-1"), List.of())),
+                launcher.securityGroupPeers("172.18.0.2"));
+        launcher.stop(handle);
+        assertEquals(List.of(), launcher.securityGroupPeers("172.18.0.2"));
+        verify(firewall, times(2)).reconcileAll();
     }
 
     @Test
