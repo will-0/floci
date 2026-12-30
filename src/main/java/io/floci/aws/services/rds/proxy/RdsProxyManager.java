@@ -16,9 +16,11 @@ import org.jboss.logging.Logger;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
@@ -40,6 +42,7 @@ public class RdsProxyManager implements ShutdownHook {
     private final ConcurrentHashMap<String, RdsAuthProxy> proxies = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, RdsAuthProxy> pendingFailedStarts = new ConcurrentHashMap<>();
     private volatile Predicate<String> forceSsl = instanceId -> false;
+    private volatile Function<String, Map<String, String>> sessionParameters = instanceId -> Map.of();
 
     @Inject
     public RdsProxyManager(RdsSigV4Validator sigV4Validator, RdsProxyTlsCertificates tlsCertificates,
@@ -133,6 +136,7 @@ public class RdsProxyManager implements ShutdownHook {
                 binding, username -> binding != null, backendGate, endpointKind,
                 () -> forceSsl.test(instanceId), handoverLogin(backendRuntimeId),
                 roleLogins.forBackend(backendRuntimeId), mysqlIamLogins);
+        proxy.sessionParameters(() -> sessionParameters.apply(instanceId));
         try {
             proxy.start(proxyPort);
         } catch (IOException e) {
@@ -179,6 +183,11 @@ public class RdsProxyManager implements ShutdownHook {
 
     public void forceSslWhen(Predicate<String> forceSsl) {
         this.forceSsl = forceSsl;
+    }
+
+    /** The run-time parameters a PostgreSQL session through an instance's proxy opens with, by instance. */
+    public void sessionParametersFrom(Function<String, Map<String, String>> sessionParameters) {
+        this.sessionParameters = sessionParameters;
     }
 
     /**

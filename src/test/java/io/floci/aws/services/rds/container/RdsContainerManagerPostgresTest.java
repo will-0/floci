@@ -169,6 +169,18 @@ class RdsContainerManagerPostgresTest {
                 "ERROR:  permission denied for function pg_create_logical_replication_slot");
         assertRefused("member",
                 "SELECT floci_member_pg_create_logical_replication_slot('revoked', 'test_decoding')", SLOT_REFUSAL);
+
+        // Aurora's topology functions answer from the session parameters an Aurora member's proxy sets.
+        assertEquals("db-1:MASTER_SESSION_ID,db-2:db-2 db-2", queryPsql(slotContainerId, "member", DB_NAME,
+                "SET " + RdsContainerManager.AURORA_INSTANCE_PARAMETER + " = 'db-2';"
+                + "SET " + RdsContainerManager.AURORA_MEMBERS_PARAMETER + " = 'db-1,db-2';"
+                + "SELECT string_agg(server_id || ':' || session_id, ',' ORDER BY server_id) || ' '"
+                + " || aurora_db_instance_identifier() FROM aurora_replica_status()").strip().lines().toList()
+                .getLast());
+        assertRefused("member", "SELECT aurora_db_instance_identifier()",
+                "ERROR:  function aurora_db_instance_identifier() does not exist");
+        assertRefused("member", "SELECT * FROM aurora_replica_status()",
+                "ERROR:  function aurora_replica_status() does not exist");
     }
 
     /**

@@ -536,6 +536,7 @@ public class RdsService implements ContainerTeardown, Resettable, ResourceProvid
     @PostConstruct
     void registerForceSslPolicy() {
         proxyManager.forceSslWhen(this::relayForcesSsl);
+        proxyManager.sessionParametersFrom(this::relayAuroraSessionParameters);
     }
 
     public void restorePersistedRuntime() {
@@ -12634,6 +12635,42 @@ public class RdsService implements ContainerTeardown, Resettable, ResourceProvid
                 .map(resource -> relayEngineParameters(arn, resource))
                 .map(parameters -> "1".equals(parameters.get("rds.force_ssl")))
                 .orElse(false);
+    }
+
+    /**
+     * What Floci's Aurora PostgreSQL functions read in a session ({@link RdsContainerManager#postgresAuroraFunctionsSql}):
+     * the member a connection reached, the writer through the cluster endpoint, and the members, writer first.
+     * Anything but an Aurora PostgreSQL cluster or one of its members gets none, so the functions are missing there.
+     */
+    private Map<String, String> relayAuroraSessionParameters(String relayKey) {
+        String arn = relayKey.startsWith(RDS_RESOURCE_RELAY_PREFIX)
+                ? relayKey.substring(RDS_RESOURCE_RELAY_PREFIX.length()) : null;
+        String resource = arn == null ? null : AwsArnUtils.resourceIfArnFor(arn, "rds").orElse(null);
+        if (resource == null) {
+            return Map.of();
+        }
+        String accountId = accountIdFromArn(arn);
+        String region = effectiveRegion(regionResolver.regionOf(arn));
+        String member = null;
+        DbCluster cluster;
+        if (resource.startsWith("cluster:")) {
+            cluster = findClusterForScope(accountId, region, resource.substring("cluster:".length()));
+        } else {
+            DbInstance instance = findInstanceByArnOrNull(accountId, region, arn);
+            if (instance == null || instance.getDbClusterIdentifier() == null) {
+                return Map.of();
+            }
+            member = instance.getDbInstanceIdentifier();
+            cluster = findClusterForScope(accountId, region, instance.getDbClusterIdentifier());
+        }
+        String writer = cluster == null ? null : cluster.resolveWriterIdentifier();
+        if (writer == null || !"aurora-postgresql".equals(engineName(cluster))) {
+            return Map.of();
+        }
+        List<String> members = new ArrayList<>(List.of(writer));
+        cluster.getDbClusterMembers().stream().filter(id -> !id.equals(writer)).forEach(members::add);
+        return Map.of(RdsContainerManager.AURORA_INSTANCE_PARAMETER, member == null ? writer : member,
+                RdsContainerManager.AURORA_MEMBERS_PARAMETER, String.join(",", members));
     }
 
     private Map<String, String> relayEngineParameters(String arn, String resource) {
