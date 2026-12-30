@@ -57,7 +57,9 @@ one of its prefixes is scanned with clamd, in a container of `FLOCI_SERVICES_GUA
 object version is then tagged `GuardDutyMalwareScanStatus` with `NO_THREATS_FOUND`, `THREATS_FOUND`,
 `UNSUPPORTED` (encrypted, or over `..._MAX_BYTES`, 100 MiB) or `FAILED`. The first start waits for freshclam
 to download the signature database into a named volume, up to `..._STARTUP_TIMEOUT_SECONDS` (600); later
-starts reuse it. No scan-result event is published. Scanning is off by default.
+starts reuse it. With `..._SIMULATED=true`, no clamd runs: an object that starts with the EICAR test file is
+`THREATS_FOUND` and any other `NO_THREATS_FOUND`, tagged straight away. No scan-result event is published.
+Scanning is off by default.
 
 A bucket has at most one plan per account and region: a second `CreateMalwareProtectionPlan` for
 the same bucket fails with `ConflictException`, unless it repeats the earlier request's
