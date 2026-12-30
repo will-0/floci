@@ -3700,7 +3700,7 @@ public interface EmulatorConfig {
         @WithDefault("false")
         boolean enabled();
 
-        /** Built from Floci's own recipe while it is the default; any other image must hold its script. */
+        /** Built from Floci's own recipe while it is the default; any other image must hold tesseract, pdftoppm and pdfinfo. */
         @WithDefault("floci/textract-ocr:local")
         String image();
 

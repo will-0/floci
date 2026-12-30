@@ -3,7 +3,7 @@
 **Protocol:** JSON 1.1
 **Header:** `X-Amz-Target: Textract.<Action>`
 
-Floci emulates the AWS Textract API with a dummy response stub. The response shape matches the real AWS Textract contracts so AWS SDK and CLI clients accept the reply without error. No real OCR or document analysis is performed: every call returns a fixed set of `Block` objects with synthetic metadata.
+Floci emulates the AWS Textract API. By default it returns a dummy response stub: the response shape matches the real AWS Textract contracts so AWS SDK and CLI clients accept the reply without error, and every call returns a fixed set of `Block` objects with synthetic metadata. With OCR turned on (see "Reading documents" below), text detection reads the document's pixels with Tesseract and returns the words it finds.
 
 ## Supported Operations
 
@@ -11,7 +11,7 @@ Floci emulates the AWS Textract API with a dummy response stub. The response sha
 |-----------|-------|
 | `DetectDocumentText` | Returns stub PAGE + LINE + WORD blocks |
 | `AnalyzeDocument` | Returns stub blocks; `FeatureTypes` accepted but ignored |
-| `StartDocumentTextDetection` | Returns a `JobId`; job is immediately SUCCEEDED |
+| `StartDocumentTextDetection` | Returns a `JobId`; the stub job is immediately SUCCEEDED |
 | `GetDocumentTextDetection` | Returns `SUCCEEDED` + stub blocks for a known `JobId` |
 | `StartDocumentAnalysis` | Returns a `JobId`; job is immediately SUCCEEDED |
 | `GetDocumentAnalysis` | Returns `SUCCEEDED` + stub blocks for a known `JobId` |
@@ -34,11 +34,26 @@ Every block includes: `Id` (UUID), `Confidence` (99.9), `Page` (1), and a `Geome
 
 `Start*` operations store a job ID and its result in memory and return the ID immediately. `Get*` calls with a valid job ID return `JobStatus: SUCCEEDED` and the same result every time, so a result can be fetched repeatedly. A job is retained for 7 days, after which it expires and `Get*` returns `InvalidJobIdException`; expired jobs are also swept when a new job is stored. The store is capped at 10,000 jobs: once the cap is reached the oldest job is evicted first, which AWS does not do, so a job that is still inside its 7-day window can read as `InvalidJobIdException` once enough newer jobs exist. Job IDs are not persisted across restarts. Using a `GetDocumentTextDetection` job ID in `GetDocumentAnalysis` (or vice-versa) returns `InvalidJobIdException`.
 
+## Reading documents
+
+Set `FLOCI_SERVICES_TEXTRACT_OCR_ENABLED=true` to read documents for real. Floci builds a helper image (Alpine with Tesseract, Poppler and fonts) the first time, starts one container from it, and reads each document there:
+
+- PDF, PNG, JPEG and TIFF are read; other formats return `UnsupportedDocumentException`, and a file Tesseract cannot read returns `BadDocumentException`.
+- A PDF's pages are drawn at 300 dpi and read from their pixels. Its text layer is never used, so a scanned page with a wrong hidden text layer reads as the page shows it.
+- Each page gives `PAGE`, `LINE` and `WORD` blocks, with `Geometry.BoundingBox` in fractions of the page and Tesseract's confidence. A page with no text gives a `PAGE` block and no words.
+- `DetectDocumentText` and `AnalyzeDocument` take `Bytes` or an `S3Object` up to 10 MB and one page, like AWS. `StartDocumentTextDetection` and `StartDocumentAnalysis` read the S3 object (up to 500 MB) in the background: `Get*` returns `IN_PROGRESS`, then `SUCCEEDED` with `DocumentMetadata.Pages`, or `FAILED` with a `StatusMessage`. Results come 1,000 blocks at a time with `NextToken`. A repeated `ClientRequestToken` returns the same `JobId`.
+- Reads run one page a core at a time; a read that takes longer than the timeout returns `ThrottlingException`.
+
+Speed on a 4-core machine is about 0.6 s a typed page, and about 1.2 s a page when many arrive together. Accuracy is Tesseract's: good on clean printed text, weaker than AWS on handwriting and poor scans, and checkbox brackets are often missed. `AnalyzeDocument` returns the detected text only; `FeatureTypes` (tables, forms, queries) are still ignored.
+
 ## Configuration
 
 | Variable | Default | Description |
 |---|---|---|
 | `FLOCI_SERVICES_TEXTRACT_ENABLED` | `true` | Enable or disable the service |
+| `FLOCI_SERVICES_TEXTRACT_OCR_ENABLED` | `false` | Read documents with Tesseract instead of returning the stub |
+| `FLOCI_SERVICES_TEXTRACT_OCR_IMAGE` | `floci/textract-ocr:local` | Image holding `tesseract`, `pdftoppm` and `pdfinfo`; built from Floci's recipe when missing |
+| `FLOCI_SERVICES_TEXTRACT_OCR_TIMEOUT_SECONDS` | `300` | Longest one read may take |
 | `AI_MOCK_CONFIG` | unset | Path to a shared mock-response config file — see "Mock Responses" below |
 
 ## Mock Responses
@@ -115,9 +130,9 @@ print(result["JobStatus"])  # SUCCEEDED
 
 ## Out of Scope
 
-- Real OCR or document analysis (always returns a fixed stub block list).
+- Table, form, query and signature analysis (`AnalyzeDocument` feature types).
+- Handwriting detection (`TextType` is always `PRINTED`).
 - `AnalyzeExpense`, `AnalyzeID`, `AnalyzeLendingDocument` and other specialized analysis operations.
 - `GetAdapterVersion`, `CreateAdapter`, `ListAdapters` (Adapter management API).
-- `GetDocumentTextDetection` / `GetDocumentAnalysis` pagination via `NextToken`.
 - Persistent job storage across restarts.
 

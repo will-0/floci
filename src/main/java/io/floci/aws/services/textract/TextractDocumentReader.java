@@ -10,6 +10,7 @@ import io.floci.aws.core.common.docker.ContainerLifecycleManager;
 import io.floci.aws.core.common.docker.ContainerStorageHelper;
 import io.floci.aws.core.common.docker.LocallyBuiltHelperImage;
 import io.floci.aws.core.common.docker.RetryingTarCopier;
+import io.floci.aws.core.common.docker.StreamingDocker;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 /**
  * Reads a document's words from its pixels with Tesseract, as Textract reads them: a PDF's pages are drawn
@@ -39,15 +41,20 @@ public class TextractDocumentReader implements ContainerTeardown {
 
     private final EmulatorConfig config;
     private final DockerClient docker;
+    private final DockerClient streamingDocker;
     private final ContainerBuilder builder;
     private final ContainerLifecycleManager lifecycle;
+    /** Tesseract takes a core a page: a burst of calls waits here rather than slowing every read. */
+    private final Semaphore reads = new Semaphore(Runtime.getRuntime().availableProcessors(), true);
     private String containerId;
 
     @Inject
-    public TextractDocumentReader(EmulatorConfig config, DockerClient docker, ContainerBuilder builder,
+    public TextractDocumentReader(EmulatorConfig config, DockerClient docker,
+                                  @StreamingDocker DockerClient streamingDocker, ContainerBuilder builder,
                                   ContainerLifecycleManager lifecycle) {
         this.config = config;
         this.docker = docker;
+        this.streamingDocker = streamingDocker;
         this.builder = builder;
         this.lifecycle = lifecycle;
     }
@@ -64,8 +71,20 @@ public class TextractDocumentReader implements ContainerTeardown {
         String container = container();
         String name = UUID.randomUUID().toString();
         RetryingTarCopier.copyBytes(docker, container, "/tmp", name, document, 0644);
-        ContainerExec.Result result = ContainerExec.run(docker, container,
-                new String[] {"sh", "-c", SCRIPT, "textract-ocr", "/tmp/" + name}, settings().timeoutSeconds());
+        ContainerExec.Result result;
+        try {
+            reads.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AwsException("InternalServerError", "Interrupted.", 500);
+        }
+        try {
+            result = ContainerExec.run(docker, streamingDocker, container,
+                    new String[] {"sh", "-c", SCRIPT, "textract-ocr", "/tmp/" + name}, List.of(),
+                    settings().timeoutSeconds());
+        } finally {
+            reads.release();
+        }
         if (result.timedOut()) {
             throw new AwsException("ThrottlingException", "Document text detection timed out.", 400);
         }

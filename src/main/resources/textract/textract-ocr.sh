@@ -5,6 +5,8 @@
 # Floci runs it with `sh -c` in a container holding Tesseract, Poppler and fonts, and it removes the
 # document it was given.
 set -eu -o pipefail
+# One thread a page: Floci reads pages side by side, and OpenMP threads that compete for cores spin.
+export OMP_THREAD_LIMIT=1
 document=$1
 work=$(mktemp -d)
 trap 'rm -rf "$work" "$document"' EXIT
