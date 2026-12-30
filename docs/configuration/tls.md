@@ -173,7 +173,7 @@ services:
 - It works whether or not `FLOCI_TLS_ENABLED` is set. Floci does not need to serve HTTPS itself.
 - The CAs are added to what Floci already trusts: the JVM's root CAs, and Floci's own CA when TLS is enabled. Public endpoints keep working.
 - Floci's own clients that use them: EventBridge API destination delivery, SNS HTTPS subscriptions (the subscription confirmation and notification delivery), API Gateway HTTP and HTTP_PROXY integrations (REST, HTTP and WebSocket APIs), and the JWT issuer fetch for HTTP API JWT authorizers and AppSync OIDC providers.
-- Containers Floci launches do not receive these CAs. They keep `/etc/floci-ca-bundle.pem` exactly as described in [Containers Floci Launches](#containers-floci-launches); a workload that calls such an endpoint itself configures its own CAs.
+- With TLS enabled, containers Floci launches trust them too: they follow the public roots in `/etc/floci-ca-bundle.pem` and its Java trust store (see [Containers Floci Launches](#containers-floci-launches)), so a function behind the same corporate proxy reaches public HTTPS.
 - The file may hold several certificates. A private key kept in it is ignored.
 - A file that is missing, unreadable, or holds no certificate stops Floci at startup with a message naming the path, however the setting is given.
 

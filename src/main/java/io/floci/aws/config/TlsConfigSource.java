@@ -348,7 +348,9 @@ public class TlsConfigSource implements ConfigSource {
     private static void writeContainerCaBundle(Path tlsDir, Path trustAnchor) {
         Path bundle;
         try {
-            bundle = ContainerCaBundle.write(tlsDir, trustAnchor);
+            String extraCas = resolveProperty("floci.tls.extra-ca-path", "");
+            bundle = extraCas.isBlank() ? ContainerCaBundle.write(tlsDir, trustAnchor)
+                    : ContainerCaBundle.write(tlsDir, trustAnchor, Path.of(extraCas));
         } catch (Exception e) {
             LOG.warnv(e, "TLS: could not write the container CA bundle under {0}: {1}", tlsDir, e.getMessage());
             return;

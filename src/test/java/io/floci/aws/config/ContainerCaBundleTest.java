@@ -140,6 +140,19 @@ class ContainerCaBundleTest {
     }
 
     @Test
+    void writePutsTheExtraCasBetweenTheRootsAndTheAnchor() throws Exception {
+        Path tlsDir = tempDir.resolve("tls");
+        FlociCertificateAuthority ca = FlociCertificateAuthority.loadOrCreate(tlsDir);
+        FlociCertificateAuthority corporate = FlociCertificateAuthority.loadOrCreate(tempDir.resolve("corporate"));
+
+        List<X509Certificate> certificates = parseAll(Files.readAllBytes(
+                ContainerCaBundle.write(tlsDir, ca.certificatePath(), corporate.certificatePath())));
+
+        assertEquals(corporate.certificate(), certificates.get(certificates.size() - 2));
+        assertEquals(ca.certificate(), certificates.get(certificates.size() - 1));
+    }
+
+    @Test
     void writeIsIdempotent() throws Exception {
         Path tlsDir = tempDir.resolve("tls");
         FlociCertificateAuthority ca = FlociCertificateAuthority.loadOrCreate(tlsDir);

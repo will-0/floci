@@ -5194,7 +5194,7 @@ public interface EmulatorConfig {
         /**
          * PEM file of extra CA certificates that Floci's own outbound HTTPS clients trust, on top of
          * the JVM's default roots (and Floci's CA when TLS is on). Applies whether or not TLS is enabled.
-         * Containers Floci launches are not affected. Env: FLOCI_TLS_EXTRA_CA_PATH
+         * With TLS on, the CA bundle containers Floci launches get holds them too. Env: FLOCI_TLS_EXTRA_CA_PATH
          */
         Optional<String> extraCaPath();
 

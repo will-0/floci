@@ -90,7 +90,8 @@ public final class ContainerCaBundle {
     }
 
     /**
-     * Writes {@code tlsDir/floci-ca-bundle.pem}: the JVM's trust anchors, then every certificate in
+     * Writes {@code tlsDir/floci-ca-bundle.pem}: the JVM's trust anchors, the certificates of each
+     * {@code extraCaFiles} (the {@code floci.tls.extra-ca-path} file), then every certificate in
      * {@code trustAnchorFile}. Only certificates are copied out of that file, so a combined
      * certificate-and-key file never leaks its key into a container. The file is swapped in
      * atomically from a uniquely named temporary file, so a container created during a boot never
@@ -100,7 +101,8 @@ public final class ContainerCaBundle {
      * @throws IllegalStateException    when the JVM has no trust anchors at all: a bundle without
      *                                  public roots would cut containers off from public HTTPS
      */
-    public static Path write(Path tlsDir, Path trustAnchorFile) throws IOException, GeneralSecurityException {
+    public static Path write(Path tlsDir, Path trustAnchorFile, Path... extraCaFiles)
+            throws IOException, GeneralSecurityException {
         List<X509Certificate> anchors = parseCertificates(Files.readString(trustAnchorFile));
         if (anchors.isEmpty()) {
             throw new IllegalArgumentException(trustAnchorFile + " holds no certificate");
@@ -112,6 +114,11 @@ public final class ContainerCaBundle {
         StringBuilder pem = new StringBuilder();
         for (X509Certificate root : roots) {
             pem.append(toPem(root));
+        }
+        for (Path extraCaFile : extraCaFiles) {
+            for (X509Certificate extra : certificates(extraCaFile)) {
+                pem.append(toPem(extra));
+            }
         }
         for (X509Certificate anchor : anchors) {
             pem.append(toPem(anchor));
