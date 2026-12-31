@@ -248,6 +248,7 @@ class CognitoCustomDomainRoutingIntegrationTest {
                 .body("issuer", equalTo(FLOCI_URL + "/" + poolA))
                 .body("jwks_uri", equalTo(FLOCI_URL + "/" + poolA + "/.well-known/jwks.json"))
                 .body("token_endpoint", equalTo("https://" + DOMAIN + "/oauth2/token"))
+                .body("revocation_endpoint", equalTo("https://" + DOMAIN + "/oauth2/revoke"))
                 .body("userinfo_endpoint", equalTo("https://" + DOMAIN + "/oauth2/userInfo"));
 
         given()
@@ -256,6 +257,7 @@ class CognitoCustomDomainRoutingIntegrationTest {
         .then()
                 .statusCode(200)
                 .body("token_endpoint", equalTo(FLOCI_URL + "/cognito-idp/oauth2/token"))
+                .body("revocation_endpoint", equalTo(FLOCI_URL + "/cognito-idp/oauth2/revoke"))
                 .body("userinfo_endpoint", equalTo(FLOCI_URL + "/cognito-idp/oauth2/userInfo"));
     }
 
