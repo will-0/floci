@@ -300,7 +300,8 @@ jobs:
            needs.build-native-arm64.result == 'success'))
       }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The JVM image builds arm64 under emulation, about 30 min with a warm cache and longer without.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
